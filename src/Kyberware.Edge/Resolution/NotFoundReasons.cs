@@ -32,6 +32,6 @@ public static class NotFoundReasons
     /// <summary>The network prefix is in the enumeration shadow ban.</summary>
     public const string ShadowBanned = "shadow_banned";
 
-    /// <summary>No routing rule matched and the rule set has no default.</summary>
+    /// <summary>No routing rule matched and the rule set has no default, or the stored rule set could not be read.</summary>
     public const string NoMatchingRule = "no_matching_rule";
 }

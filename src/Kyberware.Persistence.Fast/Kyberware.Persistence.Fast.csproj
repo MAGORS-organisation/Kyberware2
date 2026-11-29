@@ -36,4 +36,8 @@
     <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kyberware.UnitTests" />
+  </ItemGroup>
+
 </Project>

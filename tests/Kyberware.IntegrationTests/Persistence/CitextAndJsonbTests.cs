@@ -141,6 +141,35 @@ public sealed class CitextAndJsonbTests(KyberwareInfrastructureFixture infrastru
     }
 
     [RequiresDockerFact]
+    public async Task Jsonb_RoutingRulesThatDoNotDeserialize_ReadBackAsAnEmptyRuleSetRatherThanAnException()
+    {
+        // Valid jsonb, but not a rule set the product wrote: the action is spelled as the public API
+        // spells it, which is not how the column stores it. The store used to throw here, which the
+        // edge reported as a failed lookup and answered 503 on every request.
+        string host = TestSeed.UniqueHost("jsonb-unreadable");
+
+        Guid tenantId = await TestSeed.TenantAsync(Database, "jsonb-unreadable", cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
+
+        long linkId = await TestSeed.LinkAsync(
+            Database,
+            tenantId,
+            domainId,
+            "unreadable",
+            "https://example.test/",
+            """[{"id": "r1", "then": {"action": "app_or_store", "store_url": "https://apps.apple.com/app/id1"}}]""",
+            cancellationToken: Ct);
+
+        await using EdgeStores stores = EdgeStores.Open(Database);
+
+        LinkSnapshot? snapshot = await stores.Links.FindAsync(host, "unreadable", Ct);
+
+        Assert.NotNull(snapshot);
+        Assert.Equal(linkId, snapshot.Id);
+        Assert.Empty(snapshot.RoutingRules);
+    }
+
+    [RequiresDockerFact]
     public async Task Jsonb_ColumnsAreQueryableAsJsonRatherThanAsText()
     {
         // If these columns had been created as text the product would still work and this suite

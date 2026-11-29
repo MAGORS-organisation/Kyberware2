@@ -5,6 +5,9 @@ using Kyberware.Domain.Routing;
 using Kyberware.Persistence.Fast.Configuration;
 using Kyberware.Persistence.Fast.Data;
 
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
 namespace Kyberware.Persistence.Fast.Links;
 
 /// <summary>
@@ -30,7 +33,7 @@ namespace Kyberware.Persistence.Fast.Links;
 /// its result.
 /// </para>
 /// </remarks>
-public sealed class DapperLinkStore : ILinkStore
+public sealed partial class DapperLinkStore : ILinkStore
 {
     // Why the projection is wider than a minimal covering index, and why the index follows it:
     //
@@ -107,20 +110,26 @@ public sealed class DapperLinkStore : ILinkStore
 
     private readonly KyberwareReadDataSource _readDataSource;
     private readonly int _commandTimeoutSeconds;
+    private readonly ILogger<DapperLinkStore> _logger;
 
     /// <summary>
     /// Creates the store.
     /// </summary>
     /// <param name="readDataSource">The read pool, which is a replica when one is configured.</param>
     /// <param name="options">Hot-path persistence options; supplies the command timeout.</param>
-    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    public DapperLinkStore(KyberwareReadDataSource readDataSource, FastPersistenceOptions options)
+    /// <param name="logger">Optional logger; reports a stored rule set that cannot be read.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="readDataSource"/> or <paramref name="options"/> is <see langword="null"/>.</exception>
+    public DapperLinkStore(
+        KyberwareReadDataSource readDataSource,
+        FastPersistenceOptions options,
+        ILogger<DapperLinkStore>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(readDataSource);
         ArgumentNullException.ThrowIfNull(options);
 
         _readDataSource = readDataSource;
         _commandTimeoutSeconds = options.CommandTimeoutSeconds;
+        _logger = logger ?? NullLogger<DapperLinkStore>.Instance;
     }
 
     /// <inheritdoc />
@@ -142,52 +151,84 @@ public sealed class DapperLinkStore : ILinkStore
     /// <summary>
     /// Builds the snapshot from the current row. Ordinals mirror the projection above, in order.
     /// </summary>
-    private static LinkSnapshot Map(DbDataReader reader) => new()
+    private LinkSnapshot Map(DbDataReader reader)
     {
-        Id = reader.GetInt64(0),
-        TenantId = reader.GetGuid(1),
-        DomainId = reader.GetGuid(2),
-        Slug = reader.GetString(3),
-        TargetUrl = reader.GetString(4),
-        DeeplinkPath = PostgresValues.String(reader, 5),
-        RoutingRules = ReadRoutingRules(reader, 6),
-        Og = ReadOgMeta(reader, 7),
-        Utm = ReadUtm(reader, 8),
-        Title = PostgresValues.String(reader, 9),
-        CampaignId = PostgresValues.Uuid(reader, 10),
-        IsActive = reader.GetBoolean(11),
-        StartsAt = PostgresValues.Timestamp(reader, 12),
-        ExpiresAt = PostgresValues.Timestamp(reader, 13),
-        ExpiredUrl = PostgresValues.String(reader, 14),
-        QuarantinedAt = PostgresValues.Timestamp(reader, 15),
-        TenantConsentMode = PostgresValues.ParseConsentMode(PostgresValues.String(reader, 16), ConsentMode.Off),
-        DomainConsentMode = ReadOptionalConsentMode(reader, 17),
-        IosCustomScheme = PostgresValues.String(reader, 18),
-        IosStoreUrl = PostgresValues.String(reader, 19),
-        AndroidCustomScheme = PostgresValues.String(reader, 20),
-        AndroidStoreUrl = PostgresValues.String(reader, 21),
-    };
+        long id = reader.GetInt64(0);
+
+        return new LinkSnapshot
+        {
+            Id = id,
+            TenantId = reader.GetGuid(1),
+            DomainId = reader.GetGuid(2),
+            Slug = reader.GetString(3),
+            TargetUrl = reader.GetString(4),
+            DeeplinkPath = PostgresValues.String(reader, 5),
+            RoutingRules = reader.IsDBNull(6) ? [] : DecodeRoutingRules(reader.GetString(6), id, _logger),
+            Og = ReadOgMeta(reader, 7),
+            Utm = ReadUtm(reader, 8),
+            Title = PostgresValues.String(reader, 9),
+            CampaignId = PostgresValues.Uuid(reader, 10),
+            IsActive = reader.GetBoolean(11),
+            StartsAt = PostgresValues.Timestamp(reader, 12),
+            ExpiresAt = PostgresValues.Timestamp(reader, 13),
+            ExpiredUrl = PostgresValues.String(reader, 14),
+            QuarantinedAt = PostgresValues.Timestamp(reader, 15),
+            TenantConsentMode = PostgresValues.ParseConsentMode(PostgresValues.String(reader, 16), ConsentMode.Off),
+            DomainConsentMode = ReadOptionalConsentMode(reader, 17),
+            IosCustomScheme = PostgresValues.String(reader, 18),
+            IosStoreUrl = PostgresValues.String(reader, 19),
+            AndroidCustomScheme = PostgresValues.String(reader, 20),
+            AndroidStoreUrl = PostgresValues.String(reader, 21),
+        };
+    }
 
     /// <summary>
     /// Decodes the <c>routing_rules</c> JSON document.
     /// </summary>
+    /// <param name="json">The stored document.</param>
+    /// <param name="linkId">The link the document belongs to, for the log.</param>
+    /// <param name="logger">Receives the warning when the document cannot be read.</param>
+    /// <returns>The rules, in author order; empty when the document cannot be read.</returns>
     /// <remarks>
+    /// <para>
     /// A malformed document yields an empty rule set rather than an exception. The routing engine turns
-    /// that into <c>DecisionKind.NotFound</c>, which is a 404 for one link; letting the exception escape
-    /// would instead be a 500 for whatever share of traffic that link carries, and the rules were
-    /// validated on write by <c>RoutingRuleValidator</c> anyway.
+    /// that into <c>DecisionKind.NotFound</c>, which is the ordinary 404 for one link. Letting the
+    /// exception escape would instead make the edge answer 503 for that link on every request, and
+    /// never cache the answer, because a failed lookup is not a result. The snapshot carrying the empty
+    /// set is cached like any other link that does not serve — an inactive one, say — so the broken row
+    /// costs one query per cache window rather than one per click, and the next write of the link
+    /// through the control plane invalidates it.
+    /// </para>
+    /// <para>
+    /// Such a document can only come from outside the product: the control plane validates rules with
+    /// <c>RoutingRuleValidator</c> before storing them and writes them through the same serializer
+    /// context. The warning names the link so that whoever edited the row can find it.
+    /// </para>
     /// </remarks>
-    private static RoutingRule[] ReadRoutingRules(DbDataReader reader, int ordinal)
+    internal static RoutingRule[] DecodeRoutingRules(string json, long linkId, ILogger logger)
     {
-        if (reader.IsDBNull(ordinal))
+        try
         {
+            return JsonSerializer.Deserialize(json, KyberwareDomainJsonContext.Default.RoutingRuleArray) ?? [];
+        }
+        catch (JsonException exception)
+        {
+            LogUnreadableRoutingRules(logger, linkId, exception);
             return [];
         }
-
-        RoutingRule[]? rules = JsonSerializer.Deserialize(reader.GetString(ordinal), KyberwareDomainJsonContext.Default.RoutingRuleArray);
-
-        return rules ?? [];
+        catch (NotSupportedException exception)
+        {
+            // A value that cannot be converted to a declared member type; the same failure as above.
+            LogUnreadableRoutingRules(logger, linkId, exception);
+            return [];
+        }
     }
+
+    [LoggerMessage(
+        EventId = 4001,
+        Level = LogLevel.Warning,
+        Message = "The routing_rules document of link {LinkId} cannot be read; the link is answered 404 until its rules are rewritten.")]
+    private static partial void LogUnreadableRoutingRules(ILogger logger, long linkId, Exception exception);
 
     /// <summary>Decodes the <c>og_meta</c> JSON document, falling back to the format defaults.</summary>
     private static OgMeta ReadOgMeta(DbDataReader reader, int ordinal)

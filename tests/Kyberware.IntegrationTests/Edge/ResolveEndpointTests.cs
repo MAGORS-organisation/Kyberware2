@@ -3,8 +3,11 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.RegularExpressions;
 
+using Kyberware.Domain.Ports;
 using Kyberware.Domain.Routing;
 using Kyberware.Edge.Configuration;
+
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Kyberware.IntegrationTests.Edge;
 
@@ -230,6 +233,59 @@ public sealed partial class ResolveEndpointTests(KyberwareInfrastructureFixture 
 
         Assert.Equal(HttpStatusCode.NotFound, expired.StatusCode);
         await AssertIndistinguishableAsync(missing, expired);
+    }
+
+    [RequiresDockerFact]
+    public async Task Resolve_LinkWhoseStoredRulesCannotBeRead_IsACached404RatherThanA503()
+    {
+        // A routing_rules document that does not deserialize is a data problem in one row, not an
+        // outage. It used to escape the store as an exception: the edge answered 503, cached nothing
+        // and queried the row again on every request. It is now the ordinary 404, cached like any
+        // other link that does not serve, until the link is written again.
+        string host = TestSeed.UniqueHost("rules-unreadable");
+        Guid tenantId = await TestSeed.TenantAsync(Database, "rules-unreadable", cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
+
+        long linkId = await TestSeed.LinkAsync(
+            Database,
+            tenantId,
+            domainId,
+            "broken",
+            "https://example.test/broken",
+            """[{"id": "default", "then": {"action": "teleport"}}]""",
+            cancellationToken: Ct);
+
+        KyberwareTestHost<EdgeOptions> edge = StartEdge();
+        using HttpClient client = edge.CreateDirectClient();
+
+        using (HttpResponseMessage broken = await GetAsync(client, host, "broken", UserAgents.DesktopChrome))
+        using (HttpResponseMessage missing = await GetAsync(client, host, "neverexisted", UserAgents.DesktopChrome))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, broken.StatusCode);
+            await AssertIndistinguishableAsync(missing, broken);
+        }
+
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            "UPDATE links SET routing_rules = $2::jsonb WHERE id = $1",
+            [linkId, TestRules.WebDefault()],
+            Ct);
+
+        // Still 404: the answer came from the cache, not from another query of the row.
+        using (HttpResponseMessage cached = await GetAsync(client, host, "broken", UserAgents.DesktopChrome))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, cached.StatusCode);
+        }
+
+        // A write through the control plane invalidates the entry, and the repaired rules serve.
+        await edge.Services
+            .GetRequiredService<ILinkCacheInvalidator>()
+            .InvalidateLinkAsync(host, "broken", Ct);
+
+        using HttpResponseMessage repaired = await GetAsync(client, host, "broken", UserAgents.DesktopChrome);
+
+        Assert.Equal(HttpStatusCode.Found, repaired.StatusCode);
+        Assert.Equal("https://example.test/broken", repaired.Headers.Location?.GetLeftPart(UriPartial.Path));
     }
 
     [RequiresDockerFact]

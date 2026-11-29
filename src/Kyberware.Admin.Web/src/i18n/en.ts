@@ -306,7 +306,7 @@ export const en = {
   'rules.cond.country': 'Countries',
   'rules.cond.countryHint': 'ISO 3166-1 alpha-2, comma separated, e.g. SK, CZ.',
   'rules.cond.region': 'Regions',
-  'rules.cond.regionHint': 'As produced by the GeoIP provider, comma separated.',
+  'rules.cond.regionHint': 'ISO 3166-2 subdivision codes without the country, as the GeoIP database reports them, comma separated, e.g. BL, KI.',
   'rules.cond.language': 'Languages',
   'rules.cond.languageHint': 'Primary subtags, comma separated, e.g. sk, cs.',
   'rules.cond.channel': 'Channel',
@@ -373,6 +373,14 @@ export const en = {
   'rules.err.hourRange': 'An hour must be between 0 and 23.',
   'rules.err.dayRange': 'A day must be between 0 (Sunday) and 6 (Saturday).',
   'rules.err.countryCode': '"{code}" is not a two-letter country code.',
+  'rules.err.emptyCondition':
+    'This rule has no condition, so it matches every client and no rule after it can ever match. Add a condition, or remove the rule and let the default rule decide.',
+  'rules.err.platformUnknown': 'Unknown platform "{value}"; it can never match. Untick it.',
+  'rules.err.channelUnknown': 'Unknown channel "{value}"; it can never match. Untick it.',
+  'rules.err.regionCode': '"{value}" is not a region code. Use the part of the ISO 3166-2 code after the country, e.g. BL for SK-BL.',
+  'rules.err.languageTag': '"{value}" is not a language tag such as sk or sk-SK.',
+  'rules.err.versionFormat': '"{value}" is not a version such as 17.4.',
+  'rules.err.versionRange': 'These bounds exclude every version, so the rule can never match.',
 
   'channel.unknown': 'Unknown',
   'channel.browser': 'Browser',

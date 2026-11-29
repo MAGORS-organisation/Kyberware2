@@ -162,7 +162,7 @@ public sealed class RoutingEngine : IRoutingEngine
     {
         variant = null;
 
-        if (when.Platform is { Length: > 0 } platforms && !ContainsValue(platforms, PlatformName(client.Platform)))
+        if (when.Platform is { Length: > 0 } platforms && !ContainsValue(platforms, PlatformNames.From(client.Platform)))
         {
             return false;
         }
@@ -238,16 +238,6 @@ public sealed class RoutingEngine : IRoutingEngine
         variant = null;
         return false;
     }
-
-    /// <summary>Canonical lowercase name of a platform, as written in the JSON rule format.</summary>
-    private static string PlatformName(Platform platform) => platform switch
-    {
-        Platform.Ios => "ios",
-        Platform.Android => "android",
-        Platform.Desktop => "desktop",
-        Platform.Other => "other",
-        _ => "unknown",
-    };
 
     /// <summary>
     /// OR-semantics membership test. A condition field that is set but whose client-side counterpart is
