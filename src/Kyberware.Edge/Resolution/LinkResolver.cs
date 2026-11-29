@@ -450,6 +450,11 @@ public sealed class LinkResolver
             {
                 DecisionKind.Blocked => await BlockedAsync(host, client, cancellationToken),
                 DecisionKind.Gone => await GoneAsync(host, client, cancellationToken),
+
+                // The same deny-by-default answer the GET gives for this decision: no rule matched, or
+                // the stored rule set could not be read and the store handed over an empty one. Consent
+                // to attribution is no reason to serve a page the link itself does not serve.
+                DecisionKind.NotFound or DecisionKind.Preview => NotServed(client, NotFoundReasons.NoMatchingRule),
                 _ => await InterstitialAsync(
                     host,
                     slug,
@@ -466,7 +471,15 @@ public sealed class LinkResolver
 
         double elapsedSeconds = Stopwatch.GetElapsedTime(started).TotalSeconds;
         WriteClickEvent(link, client, consent, decision, outcome.DecisionName, clickId, now, networkKey, remoteIp, elapsedSeconds);
-        EdgeLog.Resolved(_logger, host, slug, outcome.DecisionName, cacheLevel, elapsedSeconds * 1000d);
+
+        if (outcome.Reason is { } reason)
+        {
+            EdgeLog.NotServed(_logger, host, reason);
+        }
+        else
+        {
+            EdgeLog.Resolved(_logger, host, slug, outcome.DecisionName, cacheLevel, elapsedSeconds * 1000d);
+        }
 
         _metrics.RecordResolve(
             elapsedSeconds,
