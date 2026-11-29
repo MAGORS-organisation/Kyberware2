@@ -7,6 +7,8 @@ change the API and the configuration.
 
 ## [Unreleased]
 
+## [1.0.0-rc.2] - 2026-11-29
+
 ### Changed
 
 - **Final releases of the PostgreSQL stack.** Kyberware now builds on
@@ -139,5 +141,6 @@ The first public release candidate.
   - A backend that relays SDK calls from one address shares one budget across all its users. Such a
     setup has to raise or switch off these limits.
 
-[Unreleased]: https://github.com/MAGORS-organisation/Kyberware/compare/v1.0.0-rc.1...HEAD
+[Unreleased]: https://github.com/MAGORS-organisation/Kyberware/compare/v1.0.0-rc.2...HEAD
+[1.0.0-rc.2]: https://github.com/MAGORS-organisation/Kyberware/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/MAGORS-organisation/Kyberware/releases/tag/v1.0.0-rc.1

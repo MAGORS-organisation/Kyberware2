@@ -9,7 +9,7 @@ It is meant for teams that want to own this infrastructure and their users' data
 that relied on Firebase Dynamic Links, which Google shut down in August 2025, or that do not want a
 commercial attribution vendor in the path of every click.
 
-> **Status: release candidate (`1.0.0-rc.1`).** The service builds, passes its test suites and runs
+> **Status: release candidate (`1.0.0-rc.2`).** The service builds, passes its test suites and runs
 > end to end, but the API and configuration may still change before 1.0.0. Read
 > [Known limitations](#known-limitations) before relying on it in production.
 
@@ -157,7 +157,7 @@ networkPolicy:
 
 ```sh
 owner_key="kyberware_$(LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 8)_$(LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 43)"
-helm install kyberware oci://ghcr.io/magors-organisation/charts/kyberware --version 1.0.0-rc.1 \
+helm install kyberware oci://ghcr.io/magors-organisation/charts/kyberware --version 1.0.0-rc.2 \
   -f my-values.yaml \
   --set secrets.masterSecret="$(openssl rand -base64 48)" \
   --set secrets.edgeSecret="$(openssl rand -base64 48)" \

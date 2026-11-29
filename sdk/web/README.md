@@ -8,7 +8,7 @@ It runs in the browser and does five things:
 - keeps the visitor's consent decision;
 - optionally shows a smart banner that opens or installs your app.
 
-MIT-licensed. Version `1.0.0-rc.1`, a release candidate.
+MIT-licensed. Version `1.0.0-rc.2`, a release candidate.
 
 ## Install
 
@@ -17,9 +17,9 @@ The package is not on npm yet. Build it from this repository and install the tar
 ```sh
 cd sdk/web
 npm ci
-npm pack                                  # builds and writes kyberware-web-1.0.0-rc.1.tgz
+npm pack                                  # builds and writes kyberware-web-1.0.0-rc.2.tgz
 cd /path/to/your/app
-npm install /path/to/kyberware-web-1.0.0-rc.1.tgz
+npm install /path/to/kyberware-web-1.0.0-rc.2.tgz
 ```
 
 The package ships an ES module, a CommonJS build and type declarations. It also ships

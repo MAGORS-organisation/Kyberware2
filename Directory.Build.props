@@ -14,7 +14,7 @@
          a build from source reports VersionPrefix-VersionSuffix. release.yml checks that the two match
          the tag: VersionSuffix is the pre-release part (rc.1), and a plain release has none. -->
     <VersionPrefix>1.0.0</VersionPrefix>
-    <VersionSuffix>rc.1</VersionSuffix>
+    <VersionSuffix>rc.2</VersionSuffix>
     <NeutralLanguage>en</NeutralLanguage>
   </PropertyGroup>
 
