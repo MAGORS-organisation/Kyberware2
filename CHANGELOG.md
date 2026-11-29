@@ -17,9 +17,57 @@ change the API and the configuration.
   - Npgsql 11 no longer supports multiplexing. A connection string that still sets `Multiplexing` or
     `Write Coalescing Buffer Threshold Bytes`, even to `false`, is now rejected. Remove both keywords
     from `ConnectionStrings:Postgres` and `ConnectionStrings:PostgresRead` if you added them.
+- **Routing rules are checked against what the edge can match.** Creating, updating or bulk-importing
+  a link now answers 400 `invalid-routing-rules`, with a pointer to the offending field, for
+  condition values the edge can never match. These are an unknown platform or channel, a malformed
+  country, region, language or version, an impossible version range, and a non-default rule with an
+  empty `when`, which would shadow every rule after it.
+  - API clients and link templates that send such values must fix them.
+  - Links already stored are not changed. Edits that leave their rules alone keep working, and an
+    edit that sends rules must send valid ones.
+- **Links whose rules end in a default `block` no longer get social previews.** A blocked decision now
+  applies to crawlers as well (see Security). To keep previews on an allowlist-style link, add a
+  `channel: crawler` rule with action `web` ahead of the block.
+
+### Fixed
+
+- **Installed apps no longer open on Kyberware's own paths.** The default
+  `apple-app-site-association` components now exclude every reserved path before the final `/*`,
+  both the path itself and anything below it. That covers `/v1`, `/admin`, `/abuse-reports`,
+  `/static`, `/_dl`, the probes, `/robots.txt` and the rest of the reserved slug list. They also
+  exclude `/{slug}/qr`.
+  - `assetlinks.json` now serves the same rules as Android 15+ `dynamic_app_link_components`.
+  - Before, only `/.well-known/*`, `/api/*` and `/healthz` were excluded on iOS, and Android got no
+    dynamic rules.
+  - Devices pick up the new files as their cached copy expires, which can take up to a week.
+- **The iOS claim code always belongs to the click that shows it.** On a collision with a code that
+  is still live, the edge draws a new one, up to three times, then shows none. The metric
+  `kyberware.claim_code.collisions` counts these.
+  - The code lifetime is now `Kyberware:Edge:ClaimCode:TtlMinutes` (default 60, 5–1440), and the page
+    states it.
+  - `Kyberware:Edge:ClaimCode:Enabled`, `Interstitial:ShowClaimCode` and `Interstitial:Enabled` stop
+    codes from being created when they would not be shown.
+  - A page that shows a code no longer redirects to the App Store on its own.
+- **The `link.created` and `link.updated` webhooks are delivered.** They were advertised but never
+  sent. They are now written to the outbox in the same transaction as the link, for single creates,
+  bulk imports, edits and archiving. They carry `link_id`, `domain_id`, `slug` and `version`.
+- **A link whose stored rules cannot be read answers a cached 404.** Before, it answered an uncached
+  503 that reached the database on every request.
+- **`app_version` conditions can match.** The edge now recognises the user agents the shipped iOS
+  (`KyberwareSDK-iOS/`) and Android (`kyberware-android/`) SDKs send as the `app` channel.
+  - The docs, the rule schema and the console now say that `app_version` matches only requests from
+    the app itself, never a browser click.
+  - An app's `min_app_version` is documented as reference only.
 
 ### Security
 
+- **A crawler user agent no longer bypasses a `block` rule.** Before, any crawler-looking user agent,
+  including a forged `facebookexternalhit` that cannot be verified, got the Open Graph preview of a
+  blocked link, which revealed its target URL. The edge now evaluates the rules first and serves a
+  preview only when they would send the visitor somewhere. A blocked link answers crawlers with 410,
+  like every other client.
+  - Rule-based blocks (a geo-block or kill switch) now show a neutral "not available here" page
+    instead of the abuse-quarantine page.
 - **Container images restore NuGet packages from the reviewed lock files.** The NuGet restore in
   `deploy/docker/Dockerfile.edge` and `deploy/docker/Dockerfile.control` now runs in locked mode,
   like CI's, so an image build fails when a `packages.lock.json` no longer matches the projects.
