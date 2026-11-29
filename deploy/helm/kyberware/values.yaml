@@ -533,8 +533,9 @@ migrate:
 # Routes on `host` (mirrors deploy/Caddyfile):
 #   /.well-known/jwks.json                       → control (public signing keys)
 #   /.well-known/*                               → edge    (AASA, assetlinks.json)
-#   /api /v1 /admin /scalar /openapi             → control
+#   /api /v1 /admin /abuse-reports               → control (ingress.controlPaths)
 #   everything else, i.e. /{slug}, /{slug}/qr    → edge
+# The API reference (/scalar, /openapi) is not routed by default; see ingress.controlPaths.
 #
 # !!! /.well-known MUST NEVER BE REDIRECTED !!!
 # Apple's CDN and Google's verifier refuse an apple-app-site-association / assetlinks.json that
@@ -574,14 +575,19 @@ ingress:
       clusterIssuer: ""
       issuer: ""
   # Prefix paths that go to the control plane on `host`. /.well-known/jwks.json is always added.
-  # API documentation (/openapi, /scalar) is disabled in Production unless Kyberware:Control:ExposeApiDocs=true.
+  # The API reference (/scalar, /openapi) is left out on purpose. The control plane serves it in
+  # Production only with Kyberware:Control:ExposeApiDocs=true, and the link host does not carry it
+  # by default. To publish it here, set that option and add both /scalar and /openapi (the page
+  # loads /openapi/v1.json). With controlHost it is reachable on that host once the option is on.
+  # Every prefix here must stay a reserved slug (src/Kyberware.Domain/Primitives/SlugPolicy.cs).
   controlPaths:
     - /api
     - /v1
     - /admin
     - /abuse-reports
-  # Set to false to keep the admin console, API reference and API off the link host entirely
-  # (then set controlHost, or reach the control Service another way). jwks.json stays on `host`.
+  # Set to false to keep the admin console and API (and the API reference, if you added it to
+  # controlPaths) off the link host entirely (then set controlHost, or reach the control Service
+  # another way). jwks.json stays on `host`.
   exposeControlOnHost: true
   # Optional separate host for the control plane (admin.example.com). Rendered as a third
   # Ingress that sends everything on that host to control, with the same TLS handling.

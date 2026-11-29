@@ -193,8 +193,12 @@ The management API is described by the OpenAPI document
 [`src/Kyberware.Control/openapi/kyberware-control.json`](src/Kyberware.Control/openapi/kyberware-control.json).
 The control service also serves it at `/openapi/v1.json`, with a reference UI at `/scalar/v1`:
 - **When:** in Development, or in production when `Kyberware:Control:ExposeApiDocs` is `true`.
-- **Where:** the shipped Caddyfile and Ingress do not route these paths, so reach the control service
-  directly (port 8081) or add them to the proxy.
+- **Where:** the link host does not route these paths: the shipped Caddyfile's `@control` matcher and
+  the chart's default `ingress.controlPaths` leave them out on purpose. A separate control host sends
+  every path to the control service, so they are reachable there: `ingress.controlHost` (set in
+  `values-production.yaml`) or the commented `admin.example.com` block in the Caddyfile. Otherwise
+  reach the control service directly (port 8081), or add both `/scalar` and `/openapi` to the link
+  host's control routes.
 
 - **Authentication:** `Authorization: Bearer kyberware_…` with an API key.
 - **Errors:** RFC 9457 problem documents whose `type` is a stable identifier under
