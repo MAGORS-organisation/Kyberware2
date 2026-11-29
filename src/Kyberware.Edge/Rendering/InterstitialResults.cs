@@ -1,3 +1,5 @@
+using Kyberware.Edge.Configuration;
+
 namespace Kyberware.Edge.Rendering;
 
 /// <summary>
@@ -137,6 +139,7 @@ internal static class InterstitialResults
     /// <param name="domain">The link domain's runtime configuration, for branding and language.</param>
     /// <param name="claimCode">The one-time code issued for this click, or <see langword="null"/>.</param>
     /// <param name="consentToken">Single-use token allowing deferred attribution opt-in on <c>POST /_dl/consent</c>, or <see langword="null"/>.</param>
+    /// <param name="claimCodeTtlMinutes">How long <paramref name="claimCode"/> stays redeemable, which the page states.</param>
     /// <returns>A 200 HTML response, or the 404 page when nothing safe can be offered.</returns>
     /// <remarks>
     /// This is the overload the resolve pipeline uses. It exists so that the URLs are built exactly once,
@@ -152,7 +155,8 @@ internal static class InterstitialResults
         string? deeplinkUrl,
         DomainRuntimeConfig? domain = null,
         string? claimCode = null,
-        string? consentToken = null)
+        string? consentToken = null,
+        int claimCodeTtlMinutes = EdgeClaimCodeOptions.DefaultTtlMinutes)
     {
         ArgumentNullException.ThrowIfNull(link);
         ArgumentNullException.ThrowIfNull(decision);
@@ -186,7 +190,8 @@ internal static class InterstitialResults
             client,
             domain,
             claimCode,
-            consentToken);
+            consentToken,
+            claimCodeTtlMinutes);
     }
 
     /// <summary>

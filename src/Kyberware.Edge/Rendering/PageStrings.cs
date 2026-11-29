@@ -67,8 +67,11 @@ internal sealed record PageStrings
     /// <summary>Instruction above the claim code.</summary>
     internal required string ClaimCodeLede { get; init; }
 
-    /// <summary>Note about the claim code's lifetime.</summary>
-    internal required string ClaimCodeNote { get; init; }
+    /// <summary>
+    /// Note about the claim code's lifetime. Contains one <c>{0}</c> placeholder for the minutes, which
+    /// <c>Kyberware:Edge:ClaimCode:TtlMinutes</c> keeps at five or more, so one plural form fits.
+    /// </summary>
+    internal required string ClaimCodeNoteFormat { get; init; }
 
     /// <summary>Accessible name prefix read before the claim code's characters.</summary>
     internal required string ClaimCodeAccessiblePrefix { get; init; }
@@ -169,7 +172,7 @@ internal sealed record PageStrings
         StopAutoRedirect = "Stop the automatic redirect",
         ClaimCodeHeading = "Your one-time code",
         ClaimCodeLede = "After installing, enter this code in the app to open the screen this link points to.",
-        ClaimCodeNote = "The code is valid for one hour and can be used once.",
+        ClaimCodeNoteFormat = "The code is valid for {0} minutes and can be used once.",
         ClaimCodeAccessiblePrefix = "Code",
         ConsentPromptHeading = "Open this screen after install",
         ConsentPromptBody = "Allow attribution for this click before opening the store so the app can restore this screen after installation.",
@@ -217,7 +220,7 @@ internal sealed record PageStrings
         StopAutoRedirect = "Zastaviť automatické presmerovanie",
         ClaimCodeHeading = "Váš jednorazový kód",
         ClaimCodeLede = "Po inštalácii zadajte tento kód v aplikácii, aby sa otvorila obrazovka, na ktorú odkaz smeruje.",
-        ClaimCodeNote = "Kód platí jednu hodinu a dá sa použiť raz.",
+        ClaimCodeNoteFormat = "Kód platí {0} minút a dá sa použiť raz.",
         ClaimCodeAccessiblePrefix = "Kód",
         ConsentPromptHeading = "Otvoriť túto obrazovku po inštalácii",
         ConsentPromptBody = "Povoľte atribúciu tohto kliknutia pred otvorením obchodu, aby aplikácia po inštalácii obnovila túto obrazovku.",

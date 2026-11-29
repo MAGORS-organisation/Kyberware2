@@ -1,3 +1,8 @@
+using Kyberware.Crypto;
+using Kyberware.Domain.Entities;
+
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Kyberware.SecurityTests.Attribution;
 
 /// <summary>
@@ -10,6 +15,11 @@ namespace Kyberware.SecurityTests.Attribution;
 /// user would type it into the app and get nothing — and under <c>off</c> issuing it would store a
 /// click identifier the mode promises is never stored. A code whose row could not be written is just
 /// as unredeemable, so it is not shown either.
+/// </para>
+/// <para>
+/// A code whose row belongs to somebody else is worse than unredeemable: it redeems as the other
+/// click. The writer leaves a live row with the same code alone and says so, and the page then shows
+/// a freshly drawn code or none at all.
 /// </para>
 /// </remarks>
 public sealed class ClaimCodeIssuanceTests : IDisposable
@@ -42,9 +52,13 @@ public sealed class ClaimCodeIssuanceTests : IDisposable
 
         string page = await FetchAsync("/with-code");
 
-        Kyberware.Domain.Entities.ClaimCodeRecord record = Assert.Single(_factory.ClaimCodes.Records);
+        ClaimCodeRecord record = Assert.Single(_factory.ClaimCodes.Records);
         Assert.Contains("one-time code", page, StringComparison.OrdinalIgnoreCase);
-        Assert.True(record.ExpiresAt > record.CreatedAt);
+        Assert.Equal(TimeSpan.FromMinutes(60), record.ExpiresAt - record.CreatedAt);
+
+        // The page waits for the user: the store anchor is there, the timed redirect is not.
+        Assert.Contains("href=\"" + StoreUrl, page, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-kyberware-delay", page, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -58,8 +72,78 @@ public sealed class ClaimCodeIssuanceTests : IDisposable
         Assert.DoesNotContain("one-time code", page, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task Interstitial_WhenTheCodeIsLiveForAnotherClick_ShowsAFreshlyDrawnOne()
+    {
+        Seed("collision", ConsentMode.Full);
+        _factory.ClaimCodes.Collisions = 1;
+
+        string page = await FetchAsync("/collision");
+
+        ClaimCodeRecord refused = Assert.Single(_factory.ClaimCodes.Refused);
+        ClaimCodeRecord stored = Assert.Single(_factory.ClaimCodes.Records);
+        ClaimCodeGenerator generator = _factory.Services.GetRequiredService<ClaimCodeGenerator>();
+        string shown = ShownCode(page);
+
+        Assert.Equal(stored.CodeHash, generator.HashOf(shown));
+        Assert.NotEqual(refused.CodeHash, generator.HashOf(shown));
+    }
+
+    [Fact]
+    public async Task Interstitial_WhenEveryDrawnCodeIsLive_ShowsNoCode()
+    {
+        Seed("all-taken", ConsentMode.Full);
+        _factory.ClaimCodes.Collisions = int.MaxValue;
+
+        string page = await FetchAsync("/all-taken");
+
+        Assert.Equal(3, _factory.ClaimCodes.Refused.Count);
+        Assert.Empty(_factory.ClaimCodes.Records);
+        Assert.DoesNotContain("one-time code", page, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("Kyberware:Edge:ClaimCode:Enabled")]
+    [InlineData("Kyberware:Edge:Interstitial:ShowClaimCode")]
+    public async Task Interstitial_WhenTheCodeWouldNotBeShown_StoresNone(string switchKey)
+    {
+        _factory.Overrides[switchKey] = "false";
+        Seed("switched-off", ConsentMode.Full);
+
+        string page = await FetchAsync("/switched-off");
+
+        Assert.DoesNotContain("one-time code", page, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(_factory.ClaimCodes.Records);
+        Assert.Empty(_factory.ClaimCodes.Refused);
+    }
+
+    [Fact]
+    public async Task Interstitial_StoresAndStatesTheConfiguredLifetime()
+    {
+        _factory.Overrides["Kyberware:Edge:ClaimCode:TtlMinutes"] = "15";
+        Seed("short-lived", ConsentMode.Full);
+
+        string page = await FetchAsync("/short-lived");
+
+        ClaimCodeRecord record = Assert.Single(_factory.ClaimCodes.Records);
+        Assert.Equal(TimeSpan.FromMinutes(15), record.ExpiresAt - record.CreatedAt);
+        Assert.Contains("valid for 15 minutes", page, StringComparison.Ordinal);
+    }
+
     /// <inheritdoc />
     public void Dispose() => _factory.Dispose();
+
+    private static string ShownCode(string page)
+    {
+        const string marker = "<span class=\"kyberware-code\"";
+
+        int start = page.IndexOf(marker, StringComparison.Ordinal);
+        Assert.True(start >= 0, "Expected a claim code on the page.");
+
+        start = page.IndexOf('>', start) + 1;
+
+        return page[start..page.IndexOf('<', start)];
+    }
 
     private void Seed(string slug, ConsentMode mode) =>
         _factory.Links.Add(

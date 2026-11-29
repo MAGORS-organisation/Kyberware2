@@ -193,6 +193,57 @@ public sealed class InterstitialRenderingTests
     }
 
     [Fact]
+    public async Task Interstitial_ShowingAClaimCode_KeepsTheStoreAnchorButDoesNotLeaveOnItsOwn()
+    {
+        RenderedPage page = await RenderedPage.RenderAsync(InterstitialResults.Page(
+            Link(),
+            WebDecision(),
+            IosBrowserClient(),
+            "https://apps.apple.com/app/id123",
+            deeplinkUrl: "myapp://shop/summer",
+            claimCode: "ACDEFG"));
+
+        // Mobile Safari would otherwise get the 1.2 second redirect, and the user would land in the App
+        // Store before reading the code the page exists to show.
+        Assert.Contains(">ACDEFG</span>", page.Html, StringComparison.Ordinal);
+        Assert.Contains("href=\"https://apps.apple.com/app/id123\"", page.Html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-kyberware-delay", page.Html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<script", page.Html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Interstitial_InABrowserWithoutAClaimCode_KeepsTheTimedRedirect()
+    {
+        RenderedPage page = await RenderedPage.RenderAsync(InterstitialResults.Page(
+            Link(),
+            WebDecision(),
+            IosBrowserClient(),
+            "https://apps.apple.com/app/id123",
+            deeplinkUrl: "myapp://shop/summer"));
+
+        Assert.Contains("data-kyberware-delay=\"1200\"", page.Html, StringComparison.Ordinal);
+        Assert.Contains("<script", page.Html, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("en", "The code is valid for 15 minutes and can be used once.")]
+    [InlineData("sk", "Kód platí 15 minút a dá sa použiť raz.")]
+    public async Task Interstitial_StatesTheLifetimeTheClaimCodeWasStoredWith(string language, string note)
+    {
+        RenderedPage page = await RenderedPage.RenderAsync(InterstitialResults.Page(
+            Link(),
+            WebDecision(),
+            IosBrowserClient() with { Language = language },
+            "https://apps.apple.com/app/id123",
+            deeplinkUrl: null,
+            claimCode: "ACDEFG",
+            claimCodeTtlMinutes: 15));
+
+        // Decoded first: the encoder writes every character outside Basic Latin as a reference.
+        Assert.Contains(note, System.Net.WebUtility.HtmlDecode(page.Html), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Interstitial_EveryScriptElementCarriesTheNonceFromTheHeader()
     {
         RenderedPage page = await RenderedPage.RenderAsync(InterstitialResults.Page(
@@ -379,6 +430,15 @@ public sealed class InterstitialRenderingTests
         Platform = Platform.Ios,
         DeviceClass = DeviceClass.Phone,
         Channel = ClientChannel.InAppInstagram,
+        Language = "en",
+        ReceivedAt = Now,
+    };
+
+    private static ClientContext IosBrowserClient() => new()
+    {
+        Platform = Platform.Ios,
+        DeviceClass = DeviceClass.Phone,
+        Channel = ClientChannel.Browser,
         Language = "en",
         ReceivedAt = Now,
     };

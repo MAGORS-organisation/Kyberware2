@@ -16,6 +16,7 @@ using Kyberware.Domain.Routing;
 using Kyberware.Edge.Clients;
 using Kyberware.Edge.Configuration;
 using Kyberware.Edge.RateLimiting;
+using Kyberware.Edge.Rendering;
 using Kyberware.Edge.Resolution;
 using Kyberware.Edge.Telemetry;
 using Kyberware.Persistence.Fast.Attribution;
@@ -116,6 +117,8 @@ public sealed partial class DeferredConsentTests : IAsyncLifetime
             new EdgeCacheOptions(),
             Options.Create(new EdgeOptions()),
             Options.Create(new EdgePrivacyOptions { IpStorage = IpStorageModes.Full }),
+            Options.Create(new InterstitialOptions()),
+            Options.Create(new EdgeClaimCodeOptions()),
             clock,
             NullLogger<LinkResolver>.Instance,
             new ClaimCodeGenerator("unit-test-claim-secret-0123456789abcdef"u8),
@@ -335,10 +338,10 @@ public sealed partial class DeferredConsentTests : IAsyncLifetime
     {
         internal List<ClaimCodeRecord> Records { get; } = [];
 
-        public ValueTask WriteAsync(ClaimCodeRecord record, CancellationToken cancellationToken)
+        public ValueTask<bool> TryWriteAsync(ClaimCodeRecord record, CancellationToken cancellationToken)
         {
             Records.Add(record);
-            return ValueTask.CompletedTask;
+            return ValueTask.FromResult(true);
         }
     }
 
