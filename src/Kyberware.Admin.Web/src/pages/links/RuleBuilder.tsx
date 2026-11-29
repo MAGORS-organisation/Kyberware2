@@ -221,6 +221,7 @@ function ConditionEditor({ when, onChange, path, messageFor }: { when: RuleCondi
 
   // A value outside the known lists can only come from the API or an older release. It is shown as
   // its own ticked box so that it can be unticked: the server refuses it, because it never matches.
+  // One that differs from a known value only in case or spacing was mapped to it on load (canonicalCondition).
   const platforms = [...PLATFORMS, ...(when.platform ?? []).filter((p) => !PLATFORMS.includes(p))];
   const channels = [...CHANNELS, ...(when.channel ?? []).filter((c) => !CHANNELS.includes(c))];
 

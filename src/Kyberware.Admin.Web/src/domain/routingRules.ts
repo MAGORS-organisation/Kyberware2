@@ -220,18 +220,20 @@ function isSatisfiable(p: VersionPredicate): boolean {
 }
 
 function validateVersion(predicate: VersionPredicate | null | undefined, index: number, field: string, errors: RuleProblem[]): void {
-  if (!predicate) {
+  // Judged as it is sent: normalizeRules trims every bound and drops the blank ones.
+  const cleaned = cleanVersion(predicate);
+  if (!cleaned) {
     return;
   }
   let wellFormed = true;
   for (const bound of VERSION_BOUNDS) {
-    const value = predicate[bound];
+    const value = cleaned[bound];
     if (value && !isWellFormedVersion(value)) {
       errors.push({ path: rulePath(index, `${field}.${bound}`), key: 'rules.err.versionFormat', params: { value } });
       wellFormed = false;
     }
   }
-  if (wellFormed && !isSatisfiable(predicate)) {
+  if (wellFormed && !isSatisfiable(cleaned)) {
     errors.push({ path: rulePath(index, field), key: 'rules.err.versionRange' });
   }
 }
@@ -331,10 +333,56 @@ function cleanObject<T extends object>(value: T | null | undefined): T | undefin
   return entries.length > 0 ? (Object.fromEntries(entries) as T) : undefined;
 }
 
+/** Trims and lowercases each entry and drops blank ones and duplicates: the schema's enums are lowercase and unique. */
+function cleanLowercase<T extends string>(values: T[] | null | undefined): T[] | undefined {
+  const cleaned = cleanArray(values)?.map((v) => v.trim().toLowerCase() as T);
+  return cleaned ? [...new Set(cleaned)] : undefined;
+}
+
+/** Trims every version bound and drops the blank ones; a predicate with no bound left is dropped. */
+function cleanVersion(value: VersionPredicate | null | undefined): VersionPredicate | undefined {
+  if (!value) {
+    return undefined;
+  }
+  const cleaned: VersionPredicate = {};
+  for (const bound of VERSION_BOUNDS) {
+    const trimmed = cleanString(value[bound]);
+    if (trimmed) {
+      cleaned[bound] = trimmed;
+    }
+  }
+  return Object.keys(cleaned).length > 0 ? cleaned : undefined;
+}
+
+/**
+ * Spells a stored condition's platforms and channels the way the editor's boxes do. The server and
+ * the edge compare them case-insensitively and trimmed, so a rule written through the API can hold
+ * "IOS" or " browser "; mapped to the known lowercase value it ticks the real box instead of adding
+ * an unknown one. A value that is still unknown is kept as it is, so it shows as its own ticked box
+ * and can be unticked. Blank and null entries are dropped, and so are duplicates.
+ */
+export function canonicalCondition(when: RuleCondition): RuleCondition {
+  const canonical: RuleCondition = { ...when };
+  if (when.platform) canonical.platform = canonicalValues(when.platform, PLATFORMS);
+  if (when.channel) canonical.channel = canonicalValues(when.channel, CHANNELS);
+  return canonical;
+}
+
+function canonicalValues<T extends string>(values: readonly (T | null | undefined)[], known: readonly T[]): T[] {
+  const canonical: T[] = [];
+  for (const value of values) {
+    if (typeof value !== 'string' || !value.trim()) continue;
+    const lower = value.trim().toLowerCase();
+    const spelled = known.find((k) => k === lower) ?? value;
+    if (!canonical.includes(spelled)) canonical.push(spelled);
+  }
+  return canonical;
+}
+
 /** Strips the empty members of one condition, exactly as normalizeRules sends it. */
 function normalizeCondition(when: RuleCondition): RuleCondition {
   const cleanedWhen: RuleCondition = {};
-  const platform = cleanArray(when.platform);
+  const platform = cleanLowercase(when.platform);
   if (platform) cleanedWhen.platform = platform;
   const country = cleanArray(when.country)?.map((c) => c.trim().toUpperCase());
   if (country) cleanedWhen.country = country;
@@ -342,11 +390,11 @@ function normalizeCondition(when: RuleCondition): RuleCondition {
   if (region) cleanedWhen.region = region;
   const language = cleanArray(when.language)?.map((l) => l.trim().toLowerCase());
   if (language) cleanedWhen.language = language;
-  const channel = cleanArray(when.channel);
+  const channel = cleanLowercase(when.channel);
   if (channel) cleanedWhen.channel = channel;
-  const osVersion = cleanObject(when.os_version);
+  const osVersion = cleanVersion(when.os_version);
   if (osVersion) cleanedWhen.os_version = osVersion;
-  const appVersion = cleanObject(when.app_version);
+  const appVersion = cleanVersion(when.app_version);
   if (appVersion) cleanedWhen.app_version = appVersion;
   if (when.time_window) {
     const tw = cleanObject({
