@@ -22,16 +22,25 @@ export function useAsync<T>(loader: (signal: AbortSignal) => Promise<T>, deps: D
   const [tick, setTick] = useState(0);
   const controllerRef = useRef<AbortController | null>(null);
 
+  // A new call starts whenever deps, tick or enabled change. Loading and error are reset here, during
+  // render, so that the effect below only talks to the network and no frame shows the previous call's
+  // state. https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes
+  // Deps must be stable values (primitives or memoised objects), as for any effect dependency.
+  const request = [...deps, tick, enabled];
+  const [current, setCurrent] = useState<readonly unknown[]>(request);
+  if (request.length !== current.length || request.some((value, i) => !Object.is(value, current[i]))) {
+    setCurrent(request);
+    setLoading(enabled);
+    setError(undefined);
+  }
+
   useEffect(() => {
     if (!enabled) {
-      setLoading(false);
       return;
     }
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
-    setLoading(true);
-    setError(undefined);
 
     loader(controller.signal)
       .then((result) => {
