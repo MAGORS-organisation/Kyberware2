@@ -6713,7 +6713,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Platforms the rule applies to, as lowercase enum names:\r\n`\"ios\"`, `\"android\"`, `\"desktop\"`, `\"other\"`, `\"unknown\"`."
+            "description": "Platforms the rule applies to, using the canonical names in PlatformNames:\r\n`\"ios\"`, `\"android\"`, `\"desktop\"`, `\"other\"`, `\"unknown\"`."
           },
           "os_version": {
             "oneOf": [
@@ -6755,7 +6755,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Sub-national regions the rule applies to, in the notation produced by the GeoIP provider."
+            "description": "Sub-national regions the rule applies to, in the notation produced by the GeoIP provider: the\r\nsubdivision part of an ISO 3166-2 code, for example `\"BL\"` for SK-BL."
           },
           "language": {
             "type": [
@@ -6765,7 +6765,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Languages the rule applies to, as lowercase primary subtags, for example `\"sk\"`."
+            "description": "Languages the rule applies to, as lowercase primary subtags, for example `\"sk\"`. A longer tag\r\nsuch as `\"sk-SK\"` is accepted and compared on its primary subtag."
           },
           "channel": {
             "type": [

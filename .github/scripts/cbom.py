@@ -222,8 +222,10 @@ INVENTORY: list[dict] = [
      "uses": ["alg:hmac-sha-256", "alg:hkdf-sha-256"]},
     {"id": "K3", "ref": "inv:k3-claim-code", "name": "Claim code",
      "assetType": "related-crypto-material", "material": "token",
-     "lifetime": "1 hour by default (Kyberware:Edge:ClaimCode:TtlMinutes on the interstitial, "
-                 "Kyberware:Attribution:ClaimCode:TtlMinutes for POST /v1/claim-codes)", "pqRisk": "none",
+     "lifetime": "60 minutes by default for codes the iOS interstitial shows "
+                 "(Kyberware:Edge:ClaimCode:TtlMinutes, 5-1440); 15 minutes in the shipped "
+                 "configuration for POST /v1/claim-codes (Kyberware:Attribution:ClaimCode:TtlMinutes, "
+                 "code default 60, 1-1440)", "pqRisk": "none",
      "uses": ["alg:csprng"]},
     {"id": "K4", "ref": "inv:k4-webhook-signature", "name": "Webhook signature (v1 HMAC + v2 Ed25519)",
      "assetType": "related-crypto-material", "material": "signature", "lifetime": "minutes",

@@ -17,17 +17,26 @@ change the API and the configuration.
   - Npgsql 11 no longer supports multiplexing. A connection string that still sets `Multiplexing` or
     `Write Coalescing Buffer Threshold Bytes`, even to `false`, is now rejected. Remove both keywords
     from `ConnectionStrings:Postgres` and `ConnectionStrings:PostgresRead` if you added them.
-- **Routing rules are checked against what the edge can match.** Creating, updating or bulk-importing
-  a link now answers 400 `invalid-routing-rules`, with a pointer to the offending field, for
+- **Routing rules are checked against what the edge can match.** The control plane now refuses
   condition values the edge can never match. These are an unknown platform or channel, a malformed
   country, region, language or version, an impossible version range, and a non-default rule with an
   empty `when`, which would shadow every rule after it.
+  - Creating or updating a link with such a value answers 400 `invalid-routing-rules`, with a
+    pointer to the offending field.
+  - In a bulk import, the row fails with the same problem type, and its `detail` names the
+    offending fields.
   - API clients and link templates that send such values must fix them.
-  - Links already stored are not changed. Edits that leave their rules alone keep working, and an
-    edit that sends rules must send valid ones.
+  - Links already stored are not changed. An API edit that leaves the rules out keeps working, and
+    so does the quick edit on the links list. The console's link editor always sends the rules, so
+    such a link needs its rules fixed there before it can be saved; the editor marks each offending
+    value.
 - **Links whose rules end in a default `block` no longer get social previews.** A blocked decision now
-  applies to crawlers as well (see Security). To keep previews on an allowlist-style link, add a
-  `channel: crawler` rule with action `web` ahead of the block.
+  applies to crawlers as well (see Security).
+  - To keep previews on such a link, add a `channel: crawler` rule with action `web` ahead of the
+    block, and give it a `url` that anyone may see, such as a public landing page.
+  - Never point that rule at the target the block withholds. `channel: crawler` also matches the
+    social fetchers (facebookexternalhit, Slack, X and others), which cannot be verified, so any
+    client can claim to be one. Without a `url`, the preview links to the link's `target_url`.
 
 ### Fixed
 
@@ -40,9 +49,9 @@ change the API and the configuration.
   - Before, only `/.well-known/*`, `/api/*` and `/healthz` were excluded on iOS, and Android got no
     dynamic rules.
   - Devices pick up the new files as their cached copy expires, which can take up to a week.
-- **The iOS claim code always belongs to the click that shows it.** On a collision with a code that
-  is still live, the edge draws a new one, up to three times, then shows none. The metric
-  `kyberware.claim_code.collisions` counts these.
+- **The iOS claim code always belongs to the click that shows it.** When a drawn code collides with
+  one that is still live, the edge draws another. It tries up to three codes in all, then shows
+  none. The metric `kyberware.claim_code.collisions` counts each refused draw.
   - The code lifetime is now `Kyberware:Edge:ClaimCode:TtlMinutes` (default 60, 5–1440), and the page
     states it.
   - `Kyberware:Edge:ClaimCode:Enabled`, `Interstitial:ShowClaimCode` and `Interstitial:Enabled` stop
@@ -53,11 +62,18 @@ change the API and the configuration.
   bulk imports, edits and archiving. They carry `link_id`, `domain_id`, `slug` and `version`.
 - **A link whose stored rules cannot be read answers a cached 404.** Before, it answered an uncached
   503 that reached the database on every request.
-- **`app_version` conditions can match.** The edge now recognises the user agents the shipped iOS
-  (`KyberwareSDK-iOS/`) and Android (`kyberware-android/`) SDKs send as the `app` channel.
-  - The docs, the rule schema and the console now say that `app_version` matches only requests from
-    the app itself, never a browser click.
-  - An app's `min_app_version` is documented as reference only.
+- **`app_version` is documented as it behaves.** It was described as if it applied to clicks, which
+  it cannot. An `app_version` condition matches only a request the app itself makes:
+  - a direct open that the SDK resolves through `POST /v1/resolve-link`, which sends the app
+    version;
+  - a request whose `User-Agent` carries `KyberwareSdk/<app version>`, for example from a webview
+    the app controls.
+
+  A click in a browser or an in-app browser never matches it. The docs, the rule schema and the
+  console now say so. An app's `min_app_version` is documented as reference only.
+- **The shipped SDKs' HTTP clients count as the `app` channel.** The edge now recognises the user
+  agents of the iOS (`KyberwareSDK-iOS/`) and Android (`kyberware-android/`) SDK clients. This
+  affects `channel` rules only. These user agents carry no app version.
 
 ### Security
 
