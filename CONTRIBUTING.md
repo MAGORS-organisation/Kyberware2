@@ -37,6 +37,12 @@ dotnet run --project tests/Kyberware.SecurityTests -c Release
 dotnet run --project tests/Kyberware.IntegrationTests -c Release   # needs Docker
 ```
 
+- **NuGet lock files:** every .NET project has a `packages.lock.json`, and CI restores with
+  `--locked-mode`. A change to `Directory.Packages.props`, to a `PackageReference` or to a
+  `ProjectReference` commits the lock files that change with it: a plain
+  `dotnet restore Kyberware.sln` rewrites the ones that no longer match (run it with `CI`,
+  `GITHUB_ACTIONS` and `TF_BUILD` unset, because those turn locked mode on). Check them the way CI
+  does with `dotnet restore Kyberware.sln --locked-mode`.
 - **Admin console** (`src/Kyberware.Admin.Web`): `npm ci`, `npm run lint`, `npm run typecheck`,
   `npm run build`.
 - **Web SDK** (`sdk/web`): `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`,

@@ -86,9 +86,15 @@
     <!-- Central Package Management: no Version attribute may appear on a PackageReference. -->
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <!-- packages.lock.json per project: CI restores in locked mode so a resolved dependency
-         graph cannot drift between a review and a release (OWASP A03:2025 supply chain). -->
+         graph cannot drift between a review and a release (OWASP A03:2025 supply chain).
+         The Dependabot updater is the one exception. It runs with GITHUB_ACTIONS=true, and after
+         each version bump its NuGet updater rewrites packages.lock.json with a plain restore.
+         Locked mode fails that restore (NU1004) and Dependabot silently drops the update. The
+         updater image sets DEPENDABOT=true so that builds can detect it; workflow runs never set
+         it. CI still checks every lock file Dependabot writes: its restore steps pass the
+         locked-mode option on the command line, which this condition cannot turn off. -->
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
-    <RestoreLockedMode Condition="'$(ContinuousIntegrationBuild)' == 'true' And Exists('$(MSBuildProjectDirectory)/packages.lock.json')">true</RestoreLockedMode>
+    <RestoreLockedMode Condition="'$(ContinuousIntegrationBuild)' == 'true' And '$(DEPENDABOT)' != 'true' And Exists('$(MSBuildProjectDirectory)/packages.lock.json')">true</RestoreLockedMode>
   </PropertyGroup>
 
   <PropertyGroup Label="NuGet package metadata">
