@@ -147,8 +147,8 @@
         "type": "Project",
         "dependencies": {
           "BouncyCastle.Cryptography": "[2.7.0, )",
-          "Kyberware.Domain": "[1.0.0, )",
-          "Konscious.Security.Cryptography.Argon2": "[1.3.1, )"
+          "Konscious.Security.Cryptography.Argon2": "[1.3.1, )",
+          "Kyberware.Domain": "[1.0.0-rc.1, )"
         }
       },
       "kyberware.domain": {
@@ -157,10 +157,10 @@
       "kyberware.persistence.fast": {
         "type": "Project",
         "dependencies": {
-          "Kyberware.Domain": "[1.0.0, )",
+          "Kyberware.Domain": "[1.0.0-rc.1, )",
           "Microsoft.Extensions.Caching.Hybrid": "[11.0.0, )",
           "Microsoft.Extensions.Caching.StackExchangeRedis": "[11.0.0, )",
-          "Npgsql": "[10.0.3, )"
+          "Npgsql": "[11.0.0, )"
         }
       },
       "BouncyCastle.Cryptography": {
@@ -180,9 +180,9 @@
       },
       "Npgsql": {
         "type": "CentralTransitive",
-        "requested": "[10.0.3, )",
-        "resolved": "10.0.3",
-        "contentHash": "7nb5YzXuvWWJxB0J8DiyL3we+X4FOctZrt0fIBnucOIaIevFEEwGQVZKtiu9olXdlNAK1eNgqSral6r/jlhI4w=="
+        "requested": "[11.0.0, )",
+        "resolved": "11.0.0",
+        "contentHash": "ozQ8GJcEAiW6XSKz2RUpdJDvM4l380BdHx/MRB7QJHL2cTH/0js7f/cisCaYMrZvVUj4/HIW80UjXxI+ikQQzQ=="
       }
     }
   }

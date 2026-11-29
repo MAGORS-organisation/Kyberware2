@@ -234,8 +234,9 @@ The operator is the data controller; check these settings against your own legal
 
 ## Known limitations
 
-- **Release candidate:** a pre-release. It builds on .NET 11 and on release candidates of Entity
-  Framework Core 11 and its PostgreSQL provider, and moves to their final versions when they ship.
+- **Release candidate:** a pre-release, so the API and the configuration may still change before
+  1.0.0. It builds on the final releases of .NET 11, Entity Framework Core 11 and Npgsql 11, the
+  PostgreSQL driver and its Entity Framework Core provider.
 - **SDK distribution:** the SDKs are not yet on npm, Maven Central or CocoaPods. Build them from
   this repository as each guide describes; the iOS package resolves directly from it.
 - **GeoIP:** country-based rules and breakdowns need a MaxMind GeoLite2 or GeoIP2 database that you
