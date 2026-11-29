@@ -23,8 +23,11 @@ public sealed record VersionPredicate
     /// <summary>Lower than or equal to this version.</summary>
     public string? Lte { get; init; }
 
-    /// <summary>True when at least one bound is set.</summary>
-    private bool HasBound =>
+    /// <summary>
+    /// True when at least one bound is set. A predicate without one matches every client, which is how
+    /// <see cref="RoutingRuleValidator"/> recognises a condition that constrains nothing.
+    /// </summary>
+    internal bool HasBound =>
         Eq is not null || Gt is not null || Gte is not null || Lt is not null || Lte is not null;
 
     /// <summary>

@@ -19,6 +19,13 @@ public sealed record TimeWindowPredicate
     public int[]? DaysOfWeekUtc { get; init; }
 
     /// <summary>
+    /// True when at least one component is set. A window without one matches every instant, which is
+    /// how <see cref="RoutingRuleValidator"/> recognises a condition that constrains nothing.
+    /// </summary>
+    internal bool HasConstraint =>
+        From is not null || To is not null || HoursUtc is { Length: > 0 } || DaysOfWeekUtc is { Length: > 0 };
+
+    /// <summary>
     /// Evaluates the window against the current instant.
     /// </summary>
     /// <param name="now">The current instant; it is converted to UTC before every comparison.</param>

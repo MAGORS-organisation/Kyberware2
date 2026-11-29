@@ -746,9 +746,10 @@ public sealed class LinkResolver
             case DecisionKind.Preview:
             case DecisionKind.NotFound:
             default:
-                // No rule matched and the set carried no default. The validator refuses to store such a
-                // set, so reaching this is a data integrity problem rather than a
-                // client one — and it still ends in the deny-by-default answer.
+                // No rule matched and the set carried no default, or the stored set could not be read
+                // and the store handed over an empty one. The validator refuses to store either, so
+                // reaching this is a data integrity problem rather than a client one — and it still
+                // ends in the deny-by-default answer.
                 return NotServed(client, NotFoundReasons.NoMatchingRule);
         }
     }

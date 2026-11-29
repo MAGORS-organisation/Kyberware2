@@ -215,47 +215,70 @@ function ConditionEditor({ when, onChange, path, messageFor }: { when: RuleCondi
   const ab = when.ab ?? [];
   const abError = messageFor(`${path}.ab`);
   const window = when.time_window ?? {};
+  const conditionError = messageFor(path);
+  const platformError = firstIndexed(messageFor, `${path}.platform`);
+  const channelError = firstIndexed(messageFor, `${path}.channel`);
+
+  // A value outside the known lists can only come from the API or an older release. It is shown as
+  // its own ticked box so that it can be unticked: the server refuses it, because it never matches.
+  const platforms = [...PLATFORMS, ...(when.platform ?? []).filter((p) => !PLATFORMS.includes(p))];
+  const channels = [...CHANNELS, ...(when.channel ?? []).filter((c) => !CHANNELS.includes(c))];
 
   return (
     <fieldset className={styles.section}>
       <legend>{t('rules.when')}</legend>
+      {conditionError && (
+        <p className="error small" role="alert">
+          {conditionError}
+        </p>
+      )}
       <div className={styles.condGrid}>
         <fieldset className={styles.inner}>
           <legend>{t('rules.cond.platform')}</legend>
           <div className="checkbox-grid">
-            {PLATFORMS.map((platform) => (
+            {platforms.map((platform) => (
               <label key={platform} className="checkbox">
                 <input type="checkbox" checked={(when.platform ?? []).includes(platform)} onChange={() => set('platform', toggle<Platform>(when.platform, platform))} />
-                {t(`platform.${platform}`)}
+                {PLATFORMS.includes(platform) ? t(`platform.${platform}`) : <code>{platform}</code>}
               </label>
             ))}
           </div>
+          {platformError && (
+            <span className="error" role="alert">
+              {platformError}
+            </span>
+          )}
         </fieldset>
 
         <fieldset className={styles.inner}>
           <legend>{t('rules.cond.channel')}</legend>
           <div className="checkbox-grid">
-            {CHANNELS.map((channel) => (
+            {channels.map((channel) => (
               <label key={channel} className="checkbox">
                 <input type="checkbox" checked={(when.channel ?? []).includes(channel)} onChange={() => set('channel', toggle<Channel>(when.channel, channel))} />
-                {t(`channel.${channel}`)}
+                {CHANNELS.includes(channel) ? t(`channel.${channel}`) : <code>{channel}</code>}
               </label>
             ))}
           </div>
+          {channelError && (
+            <span className="error" role="alert">
+              {channelError}
+            </span>
+          )}
         </fieldset>
 
         <Field label={t('rules.cond.country')} hint={t('rules.cond.countryHint')} error={messageFor(`${path}.country`) ?? firstIndexed(messageFor, `${path}.country`)}>
           {(p) => <ListInput {...p} mono value={when.country ?? []} onChange={(v) => set('country', v.length ? v : undefined)} transform={(s) => s.toUpperCase()} placeholder="SK, CZ" />}
         </Field>
-        <Field label={t('rules.cond.language')} hint={t('rules.cond.languageHint')}>
+        <Field label={t('rules.cond.language')} hint={t('rules.cond.languageHint')} error={firstIndexed(messageFor, `${path}.language`)}>
           {(p) => <ListInput {...p} mono value={when.language ?? []} onChange={(v) => set('language', v.length ? v : undefined)} transform={(s) => s.toLowerCase()} placeholder="sk, cs" />}
         </Field>
-        <Field label={t('rules.cond.region')} hint={t('rules.cond.regionHint')} optionalText={t('label.optional')}>
+        <Field label={t('rules.cond.region')} hint={t('rules.cond.regionHint')} optionalText={t('label.optional')} error={firstIndexed(messageFor, `${path}.region`)}>
           {(p) => <ListInput {...p} mono value={when.region ?? []} onChange={(v) => set('region', v.length ? v : undefined)} />}
         </Field>
 
-        <VersionEditor label={t('rules.cond.osVersion')} value={when.os_version ?? {}} onChange={(v) => set('os_version', v)} />
-        <VersionEditor label={t('rules.cond.appVersion')} value={when.app_version ?? {}} onChange={(v) => set('app_version', v)} />
+        <VersionEditor label={t('rules.cond.osVersion')} value={when.os_version ?? {}} onChange={(v) => set('os_version', v)} path={`${path}.os_version`} messageFor={messageFor} />
+        <VersionEditor label={t('rules.cond.appVersion')} value={when.app_version ?? {}} onChange={(v) => set('app_version', v)} path={`${path}.app_version`} messageFor={messageFor} />
 
         <fieldset className={[styles.inner, styles.span2].join(' ')}>
           <legend>{t('rules.cond.timeWindow')}</legend>
@@ -346,14 +369,32 @@ function ConditionEditor({ when, onChange, path, messageFor }: { when: RuleCondi
   );
 }
 
-function VersionEditor({ label, value, onChange }: { label: string; value: VersionPredicate; onChange: (next: VersionPredicate | undefined) => void }) {
+function VersionEditor({
+  label,
+  value,
+  onChange,
+  path,
+  messageFor,
+}: {
+  label: string;
+  value: VersionPredicate;
+  onChange: (next: VersionPredicate | undefined) => void;
+  path: string;
+  messageFor: (path: string) => string | undefined;
+}) {
   const { t } = useI18n();
+  const rangeError = messageFor(path);
   return (
     <fieldset className={styles.inner}>
       <legend>{label}</legend>
+      {rangeError && (
+        <p className="error small" role="alert">
+          {rangeError}
+        </p>
+      )}
       <div className={styles.versionGrid}>
         {VERSION_OPS.map((op) => (
-          <Field key={op} label={t(`rules.cond.version.${op}`)}>
+          <Field key={op} label={t(`rules.cond.version.${op}`)} error={messageFor(`${path}.${op}`)}>
             {(p) => (
               <input
                 {...p}

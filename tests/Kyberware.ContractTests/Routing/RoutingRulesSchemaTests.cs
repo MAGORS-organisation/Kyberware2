@@ -1,3 +1,4 @@
+using Kyberware.Domain.Clients;
 using Kyberware.Domain.Routing;
 
 namespace Kyberware.ContractTests.Routing;
@@ -213,6 +214,78 @@ public sealed class RoutingRulesSchemaTests
     }
 
     [Fact]
+    public void Schema_AndValidator_AgreeOnThePlatformAndChannelVocabulary()
+    {
+        // Both lists are derived from the domain: the names the engine compares a rule against. A name
+        // the schema offers and the validator refuses, or the reverse, is a contract that lies.
+        JsonNode condition = JsonNode.Parse(RepositoryLayout.ReadContract(SchemaFileName))!["$defs"]!["condition"]!["properties"]!;
+        string[] schemaPlatforms = [.. condition["platform"]!["items"]!["enum"]!.AsArray().Select(n => n!.GetValue<string>())];
+        string[] schemaChannels = [.. condition["channel"]!["items"]!["enum"]!.AsArray().Select(n => n!.GetValue<string>())];
+
+        Assert.Equal(
+            Enum.GetValues<Platform>().Select(PlatformNames.From).Order(StringComparer.Ordinal),
+            schemaPlatforms.Order(StringComparer.Ordinal));
+        Assert.Equal(
+            Enum.GetValues<ClientChannel>().Select(ChannelNames.From).Order(StringComparer.Ordinal),
+            schemaChannels.Order(StringComparer.Ordinal));
+
+        foreach (string platform in schemaPlatforms)
+        {
+            Assert.Empty(RoutingRuleValidator.Validate(WithCondition(new RuleCondition { Platform = [platform] })));
+        }
+
+        foreach (string channel in schemaChannels)
+        {
+            Assert.Empty(RoutingRuleValidator.Validate(WithCondition(new RuleCondition { Channel = [channel] })));
+        }
+    }
+
+    [Fact]
+    public void Schema_AndValidator_BothRejectAnEmptyCondition()
+    {
+        // An empty "when" is a second catch-all in front of the default: it matches every client, so
+        // nothing after it is ever reached. The schema says so with minProperties, the server with a
+        // pointer at the condition.
+        const string emptyCondition =
+            """
+            [
+              { "id": "r1", "when": {}, "then": { "action": "web", "url": "https://example.com/r" } },
+              { "id": "default", "then": { "action": "web", "url": "https://example.com" } }
+            ]
+            """;
+
+        Assert.Contains(Schema.ValidateJson(emptyCondition), violation => violation.Keyword == "minProperties");
+
+        RoutingRule[]? rules = JsonSerializer.Deserialize<RoutingRule[]>(emptyCondition, KyberwareJson.Default);
+
+        RoutingValidationError error = Assert.Single(RoutingRuleValidator.Validate(rules));
+        Assert.Equal("rules[0].when", error.Path);
+    }
+
+    [Theory]
+    [InlineData("""{ "platform": ["iphone"] }""", "enum", "rules[0].when.platform[0]")]
+    [InlineData("""{ "channel": ["facebook"] }""", "enum", "rules[0].when.channel[0]")]
+    [InlineData("""{ "country": ["SVK"] }""", "pattern", "rules[0].when.country[0]")]
+    [InlineData("""{ "region": ["SK-BL"] }""", "pattern", "rules[0].when.region[0]")]
+    [InlineData("""{ "language": ["slovak"] }""", "pattern", "rules[0].when.language[0]")]
+    [InlineData("""{ "os_version": { "gte": "latest" } }""", "pattern", "rules[0].when.os_version.gte")]
+    [InlineData("""{ "app_version": { "lt": "3.x" } }""", "pattern", "rules[0].when.app_version.lt")]
+    public void Schema_AndValidator_BothRejectAValueTheEngineCanNeverMatch(string when, string keyword, string path)
+    {
+        // Each of these used to be stored and then silently match nobody: the engine compares a value
+        // it does not understand as "not equal" and moves on. Refused by both, at the same field.
+        string ruleSet =
+            "[ { \"id\": \"r1\", \"when\": " + when + ", \"then\": { \"action\": \"web\", \"url\": \"https://example.com/r\" } },"
+            + " { \"id\": \"default\", \"then\": { \"action\": \"web\", \"url\": \"https://example.com\" } } ]";
+
+        Assert.Contains(Schema.ValidateJson(ruleSet), violation => violation.Keyword == keyword);
+
+        RoutingRule[]? rules = JsonSerializer.Deserialize<RoutingRule[]>(ruleSet, KyberwareJson.Default);
+
+        Assert.Equal(path, Assert.Single(RoutingRuleValidator.Validate(rules)).Path);
+    }
+
+    [Fact]
     public void Schema_IsADocumentWithoutPolymorphism()
     {
         // Against deserialization attacks the deserialization surface must be a closed set of named
@@ -223,4 +296,19 @@ public sealed class RoutingRulesSchemaTests
         Assert.DoesNotContain("\"$dynamicRef\"", schema, StringComparison.Ordinal);
         Assert.DoesNotContain("\"discriminator\"", schema, StringComparison.Ordinal);
     }
+
+    private static RoutingRule[] WithCondition(RuleCondition when) =>
+    [
+        new RoutingRule
+        {
+            Id = "r1",
+            When = when,
+            Then = new RuleAction { Action = RoutingActionKind.Web, Url = "https://example.com/r" },
+        },
+        new RoutingRule
+        {
+            Id = "default",
+            Then = new RuleAction { Action = RoutingActionKind.Web, Url = "https://example.com" },
+        },
+    ];
 }
