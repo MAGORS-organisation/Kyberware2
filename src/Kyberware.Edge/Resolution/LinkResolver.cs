@@ -448,8 +448,8 @@ public sealed class LinkResolver
         {
             outcome = decision.Kind switch
             {
-                DecisionKind.Blocked => await GoneAsync(host, client, ResolveOutcomes.Blocked, cancellationToken),
-                DecisionKind.Gone => await GoneAsync(host, client, ResolveOutcomes.Gone, cancellationToken),
+                DecisionKind.Blocked => await BlockedAsync(host, client, cancellationToken),
+                DecisionKind.Gone => await GoneAsync(host, client, cancellationToken),
                 _ => await InterstitialAsync(
                     host,
                     slug,
@@ -679,7 +679,7 @@ public sealed class LinkResolver
             case LinkServeState.Gone:
                 // A quarantined link is withdrawn, not missing. 410 says the difference, and the
                 // page carries the route to contest it.
-                return await GoneAsync(host, client, ResolveOutcomes.Gone, cancellationToken);
+                return await GoneAsync(host, client, cancellationToken);
 
             case LinkServeState.Expired:
                 // An expired link with a configured landing page redirects there; without one it
@@ -701,10 +701,17 @@ public sealed class LinkResolver
                 return NotServed(client, NotFoundReasons.NoSuchLink);
         }
 
-        // A confirmed crawler gets a document whatever the rules decided, because it does not follow a
-        // redirect reliably and runs no script. The rules were still
-        // evaluated, so the click stream records the variant that would have been served.
-        if (client.IsCrawler)
+        // A confirmed crawler gets a document in place of the redirect, because it does not follow one
+        // reliably and runs no script. The document stands in for a destination, so it is served only
+        // when the decision has one: a block, and a rule set that matched nothing, answer a crawler as
+        // they answer a browser. The social fetchers cannot be confirmed at all, so anything a crawler
+        // user agent could skip, any client could skip by sending one — and the preview's anchor would
+        // hand it the target the rule withholds. A verified search crawler is matched against the rules
+        // like anybody else, with its own address, language and the `crawler` channel: a kill switch, a
+        // time window or a geo block for where it crawls from answers it with the noindex 410 page, and
+        // a block scoped elsewhere leaves its preview alone. The rules were evaluated either way, so the
+        // click stream records the variant that would have been served.
+        if (client.IsCrawler && HasDestination(decision.Kind))
         {
             return new ResolveOutcome(
                 InterstitialResults.OgPreview(
@@ -721,7 +728,8 @@ public sealed class LinkResolver
         switch (decision.Kind)
         {
             case DecisionKind.Blocked:
-                return await GoneAsync(host, client, ResolveOutcomes.Blocked, cancellationToken);
+                // The owner's rule refused this request. Not an abuse finding, so not the quarantine page.
+                return await BlockedAsync(host, client, cancellationToken);
 
             case DecisionKind.Interstitial:
                 return await InterstitialAsync(host, slug, link, decision, client, consent, consentSignalPresent, clickId, IsProbe(context.Request), cancellationToken);
@@ -762,7 +770,7 @@ public sealed class LinkResolver
             }
 
             case DecisionKind.Gone:
-                return await GoneAsync(host, client, ResolveOutcomes.Gone, cancellationToken);
+                return await GoneAsync(host, client, cancellationToken);
 
             case DecisionKind.Preview:
             case DecisionKind.NotFound:
@@ -774,15 +782,33 @@ public sealed class LinkResolver
         }
     }
 
+    /// <summary>
+    /// Whether a decision sends the visitor somewhere, which is the only kind of decision a crawler's
+    /// Open Graph document may stand in for.
+    /// </summary>
+    private static bool HasDestination(DecisionKind kind) =>
+        kind is DecisionKind.Web or DecisionKind.Store or DecisionKind.AppDirect or DecisionKind.Interstitial;
+
+    /// <summary>The 410 answer for a link withdrawn by abuse handling.</summary>
     private async ValueTask<ResolveOutcome> GoneAsync(
         string host,
         ClientContext client,
-        string metric,
         CancellationToken cancellationToken) =>
         new(
             InterstitialResults.Gone(client, await LoadDomainAsync(host, cancellationToken)),
-            metric,
-            string.Equals(metric, ResolveOutcomes.Blocked, StringComparison.Ordinal) ? DecisionNames.Blocked : DecisionNames.Gone,
+            ResolveOutcomes.Gone,
+            DecisionNames.Gone,
+            Reason: null);
+
+    /// <summary>The 410 answer for a request one of the link's own routing rules refuses.</summary>
+    private async ValueTask<ResolveOutcome> BlockedAsync(
+        string host,
+        ClientContext client,
+        CancellationToken cancellationToken) =>
+        new(
+            InterstitialResults.Blocked(client, await LoadDomainAsync(host, cancellationToken)),
+            ResolveOutcomes.Blocked,
+            DecisionNames.Blocked,
             Reason: null);
 
     private async ValueTask<ResolveOutcome> InterstitialAsync(

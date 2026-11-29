@@ -46,7 +46,8 @@ public static class ResolveEndpointExtensions
             .WithDescription(
                 "Classifies the client, evaluates the link's routing rules and answers with a 302 to the store or " +
                 "the web target, a 200 interstitial for an in-app webview, a 200 Open Graph document for a " +
-                "confirmed crawler, 410 for a withdrawn link, or 404. Never 301. " +
+                "confirmed crawler when the rules would send the visitor somewhere, 410 for a withdrawn link or " +
+                "for a request a blocking rule refuses (crawlers included), or 404. Never 301. " +
                 "Adding ?_dl=preview evaluates everything and records no click event.")
             .Produces(StatusCodes.Status302Found)
             .Produces(StatusCodes.Status200OK, contentType: "text/html")
@@ -63,10 +64,12 @@ public static class ResolveEndpointExtensions
             .WithDescription(
                 "Validates the single-use signed token emitted by an interstitial page on a full-consent " +
                 "domain, writes the consented click event and optional iOS claim code, and re-renders the " +
-                "interstitial with attributed store targets enabled.")
+                "interstitial with attributed store targets enabled, or answers 410 when a blocking rule " +
+                "refuses the request.")
             .Produces(StatusCodes.Status200OK, contentType: "text/html")
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound, contentType: "text/html")
+            .Produces(StatusCodes.Status410Gone, contentType: "text/html")
             .Produces(StatusCodes.Status429TooManyRequests, contentType: "text/html")
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .AllowAnonymous();

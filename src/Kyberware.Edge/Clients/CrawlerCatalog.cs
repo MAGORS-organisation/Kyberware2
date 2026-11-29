@@ -19,7 +19,9 @@ namespace Kyberware.Edge.Clients;
 /// out on this path. They are therefore recognised but not confirmable, and that is a deliberate and
 /// bounded acceptance: the worst a forged <c>facebookexternalhit</c> can obtain is the Open Graph
 /// document that the link already publishes to anyone who shares it, and the click it produces is
-/// marked <c>is_bot</c> so it never reaches a campaign report.
+/// marked <c>is_bot</c> so it never reaches a campaign report. The document is served only when the
+/// link's rules would send the request somewhere, so a crawler user agent never gets past a
+/// <c>block</c> rule.
 /// </para>
 /// <para>
 /// Order matters in <see cref="TryMatch"/>. Telegram's fetcher identifies itself as

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Net;
 
 using Kyberware.Domain.Clients;
 using Kyberware.Domain.Links;
@@ -350,6 +351,46 @@ public sealed class InterstitialRenderingTests
         Assert.Equal(StatusCodes.Status410Gone, page.Status);
         Assert.Empty(page.Headers.Location.ToString());
         Assert.NotEmpty(page.Body);
+    }
+
+    /// <summary>
+    /// A blocking rule is a geo block, a time window or a kill switch the owner set up. Its page shares
+    /// the 410 with the quarantine page and nothing else: no abuse report, no appeal, no legal note,
+    /// and no redirect.
+    /// </summary>
+    [Theory]
+    [InlineData("en")]
+    [InlineData("sk")]
+    public async Task Blocked_IsANeutralPageDistinctFromTheQuarantinePage(string language)
+    {
+        ClientContext client = MobileClient() with { Language = language };
+
+        RenderedPage blocked = await RenderedPage.RenderAsync(InterstitialResults.Blocked(client));
+        RenderedPage gone = await RenderedPage.RenderAsync(InterstitialResults.Gone(client));
+
+        Assert.Equal(StatusCodes.Status410Gone, blocked.Status);
+        Assert.Empty(blocked.Headers.Location.ToString());
+        Assert.Equal("no-store", blocked.Headers.CacheControl.ToString());
+        Assert.Contains("kyberware-page-blocked", blocked.Html, StringComparison.Ordinal);
+        Assert.Contains("noindex", blocked.Html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<a ", blocked.Html, StringComparison.Ordinal);
+
+        // The copy is compared as text: the encoder writes the Slovak diacritics as character references.
+        PageStrings strings = language == "sk" ? PageStrings.Slovak : PageStrings.English;
+        string blockedText = WebUtility.HtmlDecode(blocked.Html);
+        string goneText = WebUtility.HtmlDecode(gone.Html);
+
+        Assert.Contains(strings.BlockedHeading, blockedText, StringComparison.Ordinal);
+        Assert.Contains(strings.BlockedBody, blockedText, StringComparison.Ordinal);
+
+        foreach (string quarantineCopy in new[]
+                 {
+                     strings.GoneHeading, strings.GoneBody, strings.GoneAppealHeading, strings.GoneLegalNote,
+                 })
+        {
+            Assert.Contains(quarantineCopy, goneText, StringComparison.Ordinal);
+            Assert.DoesNotContain(quarantineCopy, blockedText, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
