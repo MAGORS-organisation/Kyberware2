@@ -4,9 +4,9 @@
     "net11.0": {
       "CsCheck": {
         "type": "Direct",
-        "requested": "[4.8.0, )",
-        "resolved": "4.8.0",
-        "contentHash": "4XPnbCyJjm4Y9xymIlqoMe1MyaoIA2EwlJDvhtRsLLzlHkS0pSb2HiGTo3yvKYLeMajngPl82qWtUAPBce/3Ng=="
+        "requested": "[5.0.2, )",
+        "resolved": "5.0.2",
+        "contentHash": "CJoisq+jUWxiApcGww/SPVVvjnfEqY6M3VPeIrQWWHfd8LDPHsW/OiP+XvdVSzkIK1QLxPlSA7o9uhKXXzzGiw=="
       },
       "Microsoft.AspNetCore.Mvc.Testing": {
         "type": "Direct",
