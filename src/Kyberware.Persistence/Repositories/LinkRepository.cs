@@ -178,9 +178,34 @@ public sealed class LinkRepository
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The stored link.</returns>
     /// <exception cref="ArgumentException">The identifier or the slug is missing or unusable.</exception>
+    public Task<Link> AddAsync(
+        Link link,
+        Guid? createdBy,
+        CancellationToken cancellationToken) =>
+        AddAsync(link, createdBy, announce: null, cancellationToken);
+
+    /// <summary>
+    /// Creates a link and its first revision, and puts the event that announces it on the webhook
+    /// outbox in the same transaction.
+    /// </summary>
+    /// <param name="link">The link. Its identifier and its tenant must already be set.</param>
+    /// <param name="createdBy">Operator creating it, recorded on the revision.</param>
+    /// <param name="announce">
+    /// Renders the event from the link as it will be stored, or <see langword="null"/> for none.
+    /// </param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The stored link.</returns>
+    /// <exception cref="ArgumentException">The identifier, the tenant or the slug is missing or unusable.</exception>
+    /// <remarks>
+    /// The link, its revision and the delivery rows go out in one <c>SaveChanges</c>, so either all
+    /// of them are stored or none is. A refused insert takes its rows back out of the change tracker:
+    /// left there, the next save on the same context — the next row of a bulk import — would try
+    /// them again and fail with the same error.
+    /// </remarks>
     public async Task<Link> AddAsync(
         Link link,
         Guid? createdBy,
+        Func<Link, OutboxEvent>? announce,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(link);
@@ -198,13 +223,39 @@ public sealed class LinkRepository
             throw new ArgumentException("The slug is not usable.", nameof(link));
         }
 
+        if (announce is not null && link.TenantId == Guid.Empty)
+        {
+            throw new ArgumentException("An announced link must name its tenant.", nameof(link));
+        }
+
         link.Slug = normalized;
         link.Version = 1;
 
-        _db.Links.Add(link);
-        _db.LinkVersions.Add(LinkRevisions.Create(link, createdBy, changeNote: null, _timeProvider.GetUtcNow()));
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+        LinkVersion revision = LinkRevisions.Create(link, createdBy, changeNote: null, now);
+        List<WebhookDelivery> deliveries = await PrepareAnnouncementAsync(link, announce, now, cancellationToken);
 
-        await _db.SaveChangesAsync(cancellationToken);
+        _db.Links.Add(link);
+        _db.LinkVersions.Add(revision);
+        _db.WebhookDeliveries.AddRange(deliveries);
+
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            _db.Entry(link).State = EntityState.Detached;
+            _db.Entry(revision).State = EntityState.Detached;
+
+            foreach (WebhookDelivery delivery in deliveries)
+            {
+                _db.Entry(delivery).State = EntityState.Detached;
+            }
+
+            throw;
+        }
+
         return link;
     }
 
@@ -221,10 +272,35 @@ public sealed class LinkRepository
     /// itself. A history that can lag behind the object it describes is not a history, and after an
     /// incident the question is always "what exactly was this link serving at that moment".
     /// </remarks>
+    public Task<int> UpdateAsync(
+        Link link,
+        Guid? changedBy,
+        string? changeNote,
+        CancellationToken cancellationToken) =>
+        UpdateAsync(link, changedBy, changeNote, announce: null, cancellationToken);
+
+    /// <summary>
+    /// Saves a change to a link, appends the revision that records it, and puts the event that
+    /// announces it on the webhook outbox, all in one transaction.
+    /// </summary>
+    /// <param name="link">The link, already carrying the new values.</param>
+    /// <param name="changedBy">Operator making the change.</param>
+    /// <param name="changeNote">Why the change was made.</param>
+    /// <param name="announce">
+    /// Renders the event from the link as it will be stored, new version included, or
+    /// <see langword="null"/> for none.
+    /// </param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The new version number.</returns>
+    /// <remarks>
+    /// A change refused by the version check is refused before the event is written, so a write
+    /// that did not happen is never announced.
+    /// </remarks>
     public async Task<int> UpdateAsync(
         Link link,
         Guid? changedBy,
         string? changeNote,
+        Func<Link, OutboxEvent>? announce,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(link);
@@ -249,11 +325,44 @@ public sealed class LinkRepository
             _db.Entry(tracked).CurrentValues.SetValues(link);
         }
 
-        LinkVersion revision = LinkRevisions.Create(tracked, changedBy, changeNote, _timeProvider.GetUtcNow());
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+        LinkVersion revision = LinkRevisions.Create(tracked, changedBy, changeNote, now);
+        List<WebhookDelivery> deliveries = await PrepareAnnouncementAsync(tracked, announce, now, cancellationToken);
 
-        await WriteVersionedAsync(tracked, readVersion, revision, cancellationToken);
+        await WriteVersionedAsync(tracked, readVersion, revision, deliveries, cancellationToken);
 
         return tracked.Version;
+    }
+
+    /// <summary>
+    /// Renders the event that announces a link write and builds its delivery rows, without adding
+    /// them to the context.
+    /// </summary>
+    /// <param name="link">The link as it will be stored.</param>
+    /// <param name="announce">Renders the event, or <see langword="null"/> for none.</param>
+    /// <param name="now">The instant of the write.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>One row per subscription that asked for the event, possibly none.</returns>
+    private async Task<List<WebhookDelivery>> PrepareAnnouncementAsync(
+        Link link,
+        Func<Link, OutboxEvent>? announce,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (announce is null)
+        {
+            return [];
+        }
+
+        OutboxEvent announcement = announce(link);
+
+        return await WebhookRepository.PrepareDeliveriesAsync(
+            _db,
+            link.TenantId,
+            announcement.EventType,
+            announcement.PayloadJson,
+            now,
+            cancellationToken);
     }
 
     /// <summary>
@@ -282,12 +391,38 @@ public sealed class LinkRepository
     /// whatever an earlier attempt left in the change tracker.
     /// </para>
     /// </remarks>
+    internal Task WriteVersionedAsync(
+        Link link,
+        int readVersion,
+        LinkVersion revision,
+        CancellationToken cancellationToken) =>
+        WriteVersionedAsync(link, readVersion, revision, deliveries: [], cancellationToken);
+
+    /// <summary>
+    /// Writes a changed link, its history row and the outbox rows that announce the change, in one
+    /// transaction.
+    /// </summary>
+    /// <param name="link">The link, carrying the new values and the new version.</param>
+    /// <param name="readVersion">The version the caller read; the UPDATE is conditional on it.</param>
+    /// <param name="revision">The history row for the new version.</param>
+    /// <param name="deliveries">Webhook deliveries written with the history row, possibly none.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="DbUpdateConcurrencyException">
+    /// The row no longer carries <paramref name="readVersion"/>; nothing was written.
+    /// </exception>
+    /// <remarks>
+    /// The deliveries are re-marked as pending inserts on every attempt, like the history row, so a
+    /// replayed transaction writes each of them exactly once.
+    /// </remarks>
     internal async Task WriteVersionedAsync(
         Link link,
         int readVersion,
         LinkVersion revision,
+        IReadOnlyList<WebhookDelivery> deliveries,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(deliveries);
+
         IExecutionStrategy strategy = _db.Database.CreateExecutionStrategy();
 
         await strategy.ExecuteAsync(
@@ -301,6 +436,12 @@ public sealed class LinkRepository
                 await _db.SaveChangesAsync(token);
 
                 _db.Entry(revision).State = EntityState.Added;
+
+                foreach (WebhookDelivery delivery in deliveries)
+                {
+                    _db.Entry(delivery).State = EntityState.Added;
+                }
+
                 await _db.SaveChangesAsync(token);
 
                 await transaction.CommitAsync(token);
