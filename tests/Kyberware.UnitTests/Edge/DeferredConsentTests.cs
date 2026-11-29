@@ -20,7 +20,9 @@ using Kyberware.Edge.Rendering;
 using Kyberware.Edge.Resolution;
 using Kyberware.Edge.Telemetry;
 using Kyberware.Persistence.Fast.Attribution;
+using Kyberware.Persistence.Fast.Caching;
 using Kyberware.Persistence.Fast.Configuration;
+using Kyberware.Persistence.Fast.Links;
 using Kyberware.UnitTests.Crypto;
 
 using Microsoft.AspNetCore.Http;
@@ -229,7 +231,37 @@ public sealed partial class DeferredConsentTests : IAsyncLifetime
         Assert.Single(_sink.Events);
     }
 
-    private void GivenStoreInterstitialLink(string host, string slug, ConsentMode mode, string deeplinkPath)
+    [Fact]
+    public async Task PostConsent_LinkWhoseStoredRulesCannotBeRead_AnswersTheSame404AsTheGet()
+    {
+        GivenStoreInterstitialLink("go.example", "broken-rules", ConsentMode.Full, "/offer/broken");
+        RenderedPage initial = await ResolveAsync("go.example", "broken-rules", AndroidInstagramUserAgent);
+        string token = ExtractHiddenToken(initial.Html);
+
+        // While the form is open, the row's routing_rules document is edited into one the store cannot
+        // read, so the store hands over an empty rule set, and the cached snapshot has made way for it.
+        RoutingRule[] unreadable = DapperLinkStore.DecodeRoutingRules("{ not json", linkId: 42, NullLogger.Instance);
+        Assert.Empty(unreadable);
+        GivenStoreInterstitialLink("go.example", "broken-rules", ConsentMode.Full, "/offer/broken", unreadable);
+        await _services.GetRequiredService<HybridCache>()
+            .RemoveAsync(LinkCacheKeys.Link("go.example", "broken-rules"), TestContext.Current.CancellationToken);
+
+        RenderedPage get = await ResolveAsync("go.example", "broken-rules", AndroidInstagramUserAgent);
+        RenderedPage consented = await PostConsentAsync("go.example", token, AndroidInstagramUserAgent);
+
+        Assert.Equal(StatusCodes.Status404NotFound, get.Status);
+        Assert.Equal(StatusCodes.Status404NotFound, consented.Status);
+        Assert.Equal(get.HtmlWithoutNonces, consented.HtmlWithoutNonces);
+        Assert.DoesNotContain("play.google.com", consented.Html, StringComparison.Ordinal);
+        Assert.Equal(DecisionNames.NotFound, _sink.Events[^1].Decision);
+    }
+
+    private void GivenStoreInterstitialLink(
+        string host,
+        string slug,
+        ConsentMode mode,
+        string deeplinkPath,
+        RoutingRule[]? routingRules = null)
     {
         LinkSnapshot link = new()
         {
@@ -239,7 +271,7 @@ public sealed partial class DeferredConsentTests : IAsyncLifetime
             Slug = slug,
             TargetUrl = "https://shop.example/summer",
             DeeplinkPath = deeplinkPath,
-            RoutingRules =
+            RoutingRules = routingRules ??
             [
                 new RoutingRule
                 {

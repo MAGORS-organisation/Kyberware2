@@ -14,6 +14,9 @@ namespace Kyberware.Control.Features.Links;
 /// </remarks>
 internal static class LinkWriteProblem
 {
+    /// <summary>The most field messages one bulk line lists in its detail.</summary>
+    internal const int MaxBulkFieldErrors = 10;
+
     /// <summary>Maps a failure onto its stable problem type.</summary>
     /// <param name="error">The failure.</param>
     /// <returns>One of the identifiers on <see cref="ProblemCodes"/>.</returns>
@@ -119,8 +122,52 @@ internal static class LinkWriteProblem
             Ref = reference,
             Ok = false,
             Error = TypeOf(outcome.Error),
-            Detail = outcome.Detail,
+            Detail = BulkDetail(outcome),
         };
+    }
+
+    /// <summary>The detail of a failed bulk line, with the field messages folded in.</summary>
+    /// <param name="outcome">The failed outcome.</param>
+    /// <returns>The detail, or <see langword="null"/> when the outcome carries none.</returns>
+    /// <remarks>
+    /// A bulk line has no <c>errors</c> member, so without the messages a row refused by the routing rule
+    /// validator would say only that the rules are invalid, and the integrator would have to replay it
+    /// against the single-link route to learn which rule. The fields are listed in ordinal order, so the
+    /// same row always produces the same line, and at most <see cref="MaxBulkFieldErrors"/> messages are
+    /// listed, so a row with hundreds of broken rules cannot turn its line into a copy of the request.
+    /// </remarks>
+    private static string? BulkDetail(LinkWriteOutcome outcome)
+    {
+        if (outcome.FieldErrors is not { Count: > 0 } fieldErrors)
+        {
+            return outcome.Detail;
+        }
+
+        List<string> messages = [];
+
+        foreach (KeyValuePair<string, string[]> field in fieldErrors.OrderBy(static pair => pair.Key, StringComparer.Ordinal))
+        {
+            foreach (string message in field.Value)
+            {
+                messages.Add(string.Concat(field.Key, ": ", message));
+            }
+        }
+
+        if (messages.Count == 0)
+        {
+            return outcome.Detail;
+        }
+
+        string listed = string.Join("; ", messages.Take(MaxBulkFieldErrors));
+
+        if (messages.Count > MaxBulkFieldErrors)
+        {
+            listed = string.Create(
+                CultureInfo.InvariantCulture,
+                $"{listed}; and {messages.Count - MaxBulkFieldErrors} more");
+        }
+
+        return string.IsNullOrEmpty(outcome.Detail) ? listed : string.Concat(outcome.Detail, " ", listed);
     }
 
     /// <summary>Wraps the field errors as the <c>errors</c> extension member.</summary>
