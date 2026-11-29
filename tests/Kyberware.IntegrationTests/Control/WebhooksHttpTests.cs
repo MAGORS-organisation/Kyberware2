@@ -1,9 +1,12 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Webhooks;
+using Kyberware.Control.Identity;
 using Kyberware.Domain.Contracts;
 using Microsoft.AspNetCore.Http;
 
@@ -305,6 +308,174 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
     }
 
     [RequiresDockerFact]
+    public async Task LinkWrites_LandInTheOutboxOncePerSubscriptionThatAskedForThem_AndRefusedWritesDoNot()
+    {
+        Fixture fixture = await SeedAsync("webhooks-link-writes");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid both = await CreateSubscriptionAsync(fixture, client, Destination, "link.created", "link.updated");
+        Guid createsOnly = await CreateSubscriptionAsync(fixture, client, "https://example.com/creates", "link.created");
+        Guid indifferent = await CreateSubscriptionAsync(fixture, client, "https://example.com/other", "link.quarantined");
+        string body = string.Create(
+            CultureInfo.InvariantCulture,
+            $$"""{"domain_id": "{{fixture.DomainId}}", "slug": "Watched-Link", "target_url": "https://example.com/landing"}""");
+
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(client, "/api/v1/links", body, Ct);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        string linkId;
+
+        using (JsonDocument link = JsonDocument.Parse(await created.Content.ReadAsStringAsync(Ct)))
+        {
+            linkId = link.RootElement.GetProperty("id").GetString()!;
+        }
+
+        // Two refused writes: the same slug again, and a target cleared to nothing. Neither stored
+        // anything, so neither may promise a receiver that something happened.
+        using HttpResponseMessage taken = await fixture.Key.PostRawAsync(client, "/api/v1/links", body, Ct);
+        Assert.Equal(HttpStatusCode.Conflict, taken.StatusCode);
+        using HttpResponseMessage cleared = await fixture.Key.PatchRawAsync(client, "/api/v1/links/" + linkId, """{"target_url": ""}""", Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, cleared.StatusCode);
+
+        using HttpResponseMessage renamed = await fixture.Key.PatchRawAsync(client, "/api/v1/links/" + linkId, """{"title": "Renamed"}""", Ct);
+        Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
+
+        IReadOnlyList<OutboxRow> rows = await OutboxAsync(fixture, client);
+        Assert.Equal(3, rows.Count);
+        Assert.All(rows, row => Assert.Equal("pending", row.Status));
+
+        OutboxRow createdForBoth = Assert.Single(rows, row => row.SubscriptionId == both && row.EventType == "link.created");
+        OutboxRow createdForOne = Assert.Single(rows, row => row.SubscriptionId == createsOnly);
+        OutboxRow updated = Assert.Single(rows, row => row.SubscriptionId == both && row.EventType == "link.updated");
+        Assert.Equal("link.created", createdForOne.EventType);
+
+        // One event, rendered once: every subscription receives the same bytes.
+        Assert.Equal(createdForBoth.Payload, createdForOne.Payload);
+        AssertAnnounces(createdForBoth.Payload, "link.created", linkId, fixture.DomainId, "1");
+        AssertAnnounces(updated.Payload, "link.updated", linkId, fixture.DomainId, "2");
+
+        Assert.Equal(
+            0L,
+            await Sql.ScalarAsync<long>(
+                Database.DataSource,
+                "SELECT count(*) FROM webhook_deliveries WHERE subscription_id = $1",
+                [indifferent],
+                Ct));
+    }
+
+    [RequiresDockerFact]
+    public async Task ABulkImport_AnnouncesEveryLinkItCreated_AndNoRowItRefused()
+    {
+        Fixture fixture = await SeedAsync("webhooks-link-bulk");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid subscription = await CreateSubscriptionAsync(fixture, client, Destination, "link.created", "link.updated");
+        string batch = string.Join(
+            "\n",
+            BulkRow("first", fixture.DomainId, "bulk-first"),
+            BulkRow("refused", fixture.DomainId, "api"),
+            BulkRow("second", fixture.DomainId, "bulk-second"));
+
+        using HttpRequestMessage request = new(HttpMethod.Post, new Uri("/api/v1/links/bulk", UriKind.Relative));
+        request.Headers.Add(KyberwareKeyAuthenticationOptions.ApiKeyHeader, fixture.Key.Token);
+        request.Content = new StringContent(batch, Encoding.UTF8, "application/x-ndjson");
+        using HttpResponseMessage response = await client.SendAsync(request, Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        Dictionary<string, string> createdIds = new(StringComparer.Ordinal);
+
+        foreach (string line in (await response.Content.ReadAsStringAsync(Ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            using JsonDocument result = JsonDocument.Parse(line);
+
+            if (result.RootElement.GetProperty("ok").GetBoolean())
+            {
+                createdIds[result.RootElement.GetProperty("ref").GetString()!] = result.RootElement.GetProperty("id").GetString()!;
+            }
+        }
+
+        // "api" is a reserved slug: that row fails on its own and the batch goes on.
+        Assert.Equal(["first", "second"], createdIds.Keys.Order(StringComparer.Ordinal));
+
+        IReadOnlyList<OutboxRow> rows = await OutboxAsync(fixture, client);
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, row => Assert.Equal(subscription, row.SubscriptionId));
+        Assert.All(rows, row => Assert.Equal("link.created", row.EventType));
+
+        List<string> announced = [];
+
+        foreach (OutboxRow row in rows)
+        {
+            using JsonDocument payload = JsonDocument.Parse(row.Payload);
+            announced.Add(payload.RootElement.GetProperty("data").GetProperty("link_id").GetString()!);
+        }
+
+        Assert.Equal(createdIds.Values.Order(StringComparer.Ordinal), announced.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// The middle row is refused by the database itself, not by validation: its incompressible Open
+    /// Graph description makes the resolve index entry exceed the btree limit (SQLSTATE 54000). No
+    /// delivery may exist for it, which only holds when the delivery is written in the same
+    /// transaction as the link, and the refused row must leave nothing tracked behind that would
+    /// fail the rows after it.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task ABulkRowTheDatabaseRefuses_IsNotAnnounced_AndTheRowsAfterItStillSucceed()
+    {
+        Fixture fixture = await SeedAsync("webhooks-link-db-refused");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid subscription = await CreateSubscriptionAsync(fixture, client, Destination, "link.created");
+        string incompressible = Convert.ToBase64String(RandomNumberGenerator.GetBytes(6000));
+        string batch = string.Join(
+            "\n",
+            BulkRow("before", fixture.DomainId, "db-refused-before"),
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $$$$"""{"ref": "too-large", "link": {"domain_id": "{{{{fixture.DomainId}}}}", "slug": "db-refused-big", "target_url": "https://example.com/landing", "og": {"description": "{{{{incompressible}}}}"}}}"""),
+            BulkRow("after", fixture.DomainId, "db-refused-after"));
+
+        using HttpRequestMessage request = new(HttpMethod.Post, new Uri("/api/v1/links/bulk", UriKind.Relative));
+        request.Headers.Add(KyberwareKeyAuthenticationOptions.ApiKeyHeader, fixture.Key.Token);
+        request.Content = new StringContent(batch, Encoding.UTF8, "application/x-ndjson");
+        using HttpResponseMessage response = await client.SendAsync(request, Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        Dictionary<string, string> createdIds = new(StringComparer.Ordinal);
+        string? refusedError = null;
+
+        foreach (string line in (await response.Content.ReadAsStringAsync(Ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            using JsonDocument result = JsonDocument.Parse(line);
+            string reference = result.RootElement.GetProperty("ref").GetString()!;
+
+            if (result.RootElement.GetProperty("ok").GetBoolean())
+            {
+                createdIds[reference] = result.RootElement.GetProperty("id").GetString()!;
+            }
+            else if (reference == "too-large")
+            {
+                refusedError = result.RootElement.GetProperty("error").GetString();
+            }
+        }
+
+        Assert.Equal(ProblemCodes.LinkTooLarge, refusedError);
+        Assert.Equal(["after", "before"], createdIds.Keys.Order(StringComparer.Ordinal));
+
+        IReadOnlyList<OutboxRow> rows = await OutboxAsync(fixture, client);
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, row => Assert.Equal(subscription, row.SubscriptionId));
+        Assert.All(rows, row => Assert.Equal("link.created", row.EventType));
+
+        List<string> announced = [];
+
+        foreach (OutboxRow row in rows)
+        {
+            using JsonDocument payload = JsonDocument.Parse(row.Payload);
+            announced.Add(payload.RootElement.GetProperty("data").GetProperty("link_id").GetString()!);
+        }
+
+        Assert.Equal(createdIds.Values.Order(StringComparer.Ordinal), announced.Order(StringComparer.Ordinal));
+    }
+
+    [RequiresDockerFact]
     public async Task Delete_DeactivatesTheSubscription_AndAnotherTenantsIs404()
     {
         Fixture fixture = await SeedAsync("webhooks-delete");
@@ -349,6 +520,38 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
         return document.RootElement.GetProperty("id").GetGuid();
     }
 
+    private static async Task<IReadOnlyList<OutboxRow>> OutboxAsync(Fixture fixture, HttpClient client)
+    {
+        using HttpResponseMessage listed = await fixture.Key.GetAsync(client, "/api/v1/webhooks/deliveries?includePayload=true", Ct);
+        Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
+        using JsonDocument document = JsonDocument.Parse(await listed.Content.ReadAsStringAsync(Ct));
+
+        return
+        [
+            .. document.RootElement.EnumerateArray().Select(delivery => new OutboxRow(
+                delivery.GetProperty("subscription_id").GetGuid(),
+                delivery.GetProperty("event_type").GetString()!,
+                delivery.GetProperty("status").GetString()!,
+                delivery.GetProperty("payload").GetString()!)),
+        ];
+    }
+
+    private static void AssertAnnounces(string body, string eventType, string linkId, Guid domainId, string version)
+    {
+        using JsonDocument payload = JsonDocument.Parse(body);
+        Assert.Equal(eventType, payload.RootElement.GetProperty("event").GetString());
+        JsonElement data = payload.RootElement.GetProperty("data");
+        Assert.Equal(linkId, data.GetProperty("link_id").GetString());
+        Assert.Equal(domainId, data.GetProperty("domain_id").GetGuid());
+        Assert.Equal("watched-link", data.GetProperty("slug").GetString());
+        Assert.Equal(version, data.GetProperty("version").GetString());
+    }
+
+    private static string BulkRow(string reference, Guid domainId, string slug) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $$$"""{"ref": "{{{reference}}}", "link": {"domain_id": "{{{domainId}}}", "slug": "{{{slug}}}", "target_url": "https://example.com/landing"}}""");
+
     private async Task<Fixture> SeedAsync(string name, Action<Dictionary<string, string?>>? configure = null)
     {
         string host = TestSeed.UniqueHost(name);
@@ -369,4 +572,6 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
         ControlCredentials Key,
         Guid TenantId,
         Guid DomainId);
+
+    private sealed record OutboxRow(Guid SubscriptionId, string EventType, string Status, string Payload);
 }

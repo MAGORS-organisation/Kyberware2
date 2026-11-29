@@ -58,6 +58,17 @@ public sealed class LinkResolver
     private const string ConsentHostClaim = "host";
     private const string ConsentSlugClaim = "slug";
     private const int MaxConsentFormContentLength = 8192;
+
+    /// <summary>
+    /// How many claim codes one interstitial may draw before it is served without one.
+    /// </summary>
+    /// <remarks>
+    /// Each draw is a round trip on the resolve path, so the bound is small. It does not have to be large:
+    /// even with ten million live codes in one tenant a draw collides about three times in a hundred, and
+    /// three in a row about three times in a hundred thousand.
+    /// </remarks>
+    private const int MaxClaimCodeDraws = 3;
+
     private static readonly TimeSpan ConsentTokenLifetime = TimeSpan.FromMinutes(10);
 
     private readonly HybridCache _cache;
@@ -74,6 +85,8 @@ public sealed class LinkResolver
     private readonly EdgeCacheOptions _cacheOptions;
     private readonly EdgeOptions _options;
     private readonly EdgePrivacyOptions _privacy;
+    private readonly InterstitialOptions _interstitial;
+    private readonly EdgeClaimCodeOptions _claimCodeOptions;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<LinkResolver> _logger;
     private readonly ClaimCodeGenerator? _claimCodes;
@@ -95,6 +108,8 @@ public sealed class LinkResolver
     /// <param name="cacheOptions">Cache expiry policy.</param>
     /// <param name="options">Edge options; supply the preview switch.</param>
     /// <param name="privacy">Deployment-wide ceiling on what may be derived from an address.</param>
+    /// <param name="interstitial">Page options; supply whether a claim code would be shown at all.</param>
+    /// <param name="claimCodeOptions">Whether the interstitial issues claim codes, and for how long they live.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="logger">Logger.</param>
     /// <param name="claimCodes">Generator for deterministic iOS claim codes.</param>
@@ -116,6 +131,8 @@ public sealed class LinkResolver
         EdgeCacheOptions cacheOptions,
         IOptions<EdgeOptions> options,
         IOptions<EdgePrivacyOptions> privacy,
+        IOptions<InterstitialOptions> interstitial,
+        IOptions<EdgeClaimCodeOptions> claimCodeOptions,
         TimeProvider timeProvider,
         ILogger<LinkResolver> logger,
         ClaimCodeGenerator? claimCodes = null,
@@ -136,6 +153,8 @@ public sealed class LinkResolver
         ArgumentNullException.ThrowIfNull(cacheOptions);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(privacy);
+        ArgumentNullException.ThrowIfNull(interstitial);
+        ArgumentNullException.ThrowIfNull(claimCodeOptions);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(logger);
 
@@ -153,6 +172,8 @@ public sealed class LinkResolver
         _cacheOptions = cacheOptions;
         _options = options.Value;
         _privacy = privacy.Value;
+        _interstitial = interstitial.Value;
+        _claimCodeOptions = claimCodeOptions.Value;
         _timeProvider = timeProvider;
         _logger = logger;
         _claimCodes = claimCodes;
@@ -427,8 +448,13 @@ public sealed class LinkResolver
         {
             outcome = decision.Kind switch
             {
-                DecisionKind.Blocked => await GoneAsync(host, client, ResolveOutcomes.Blocked, cancellationToken),
-                DecisionKind.Gone => await GoneAsync(host, client, ResolveOutcomes.Gone, cancellationToken),
+                DecisionKind.Blocked => await BlockedAsync(host, client, cancellationToken),
+                DecisionKind.Gone => await GoneAsync(host, client, cancellationToken),
+
+                // The same deny-by-default answer the GET gives for this decision: no rule matched, or
+                // the stored rule set could not be read and the store handed over an empty one. Consent
+                // to attribution is no reason to serve a page the link itself does not serve.
+                DecisionKind.NotFound or DecisionKind.Preview => NotServed(client, NotFoundReasons.NoMatchingRule),
                 _ => await InterstitialAsync(
                     host,
                     slug,
@@ -445,7 +471,15 @@ public sealed class LinkResolver
 
         double elapsedSeconds = Stopwatch.GetElapsedTime(started).TotalSeconds;
         WriteClickEvent(link, client, consent, decision, outcome.DecisionName, clickId, now, networkKey, remoteIp, elapsedSeconds);
-        EdgeLog.Resolved(_logger, host, slug, outcome.DecisionName, cacheLevel, elapsedSeconds * 1000d);
+
+        if (outcome.Reason is { } reason)
+        {
+            EdgeLog.NotServed(_logger, host, reason);
+        }
+        else
+        {
+            EdgeLog.Resolved(_logger, host, slug, outcome.DecisionName, cacheLevel, elapsedSeconds * 1000d);
+        }
 
         _metrics.RecordResolve(
             elapsedSeconds,
@@ -658,7 +692,7 @@ public sealed class LinkResolver
             case LinkServeState.Gone:
                 // A quarantined link is withdrawn, not missing. 410 says the difference, and the
                 // page carries the route to contest it.
-                return await GoneAsync(host, client, ResolveOutcomes.Gone, cancellationToken);
+                return await GoneAsync(host, client, cancellationToken);
 
             case LinkServeState.Expired:
                 // An expired link with a configured landing page redirects there; without one it
@@ -680,10 +714,17 @@ public sealed class LinkResolver
                 return NotServed(client, NotFoundReasons.NoSuchLink);
         }
 
-        // A confirmed crawler gets a document whatever the rules decided, because it does not follow a
-        // redirect reliably and runs no script. The rules were still
-        // evaluated, so the click stream records the variant that would have been served.
-        if (client.IsCrawler)
+        // A confirmed crawler gets a document in place of the redirect, because it does not follow one
+        // reliably and runs no script. The document stands in for a destination, so it is served only
+        // when the decision has one: a block, and a rule set that matched nothing, answer a crawler as
+        // they answer a browser. The social fetchers cannot be confirmed at all, so anything a crawler
+        // user agent could skip, any client could skip by sending one — and the preview's anchor would
+        // hand it the target the rule withholds. A verified search crawler is matched against the rules
+        // like anybody else, with its own address, language and the `crawler` channel: a kill switch, a
+        // time window or a geo block for where it crawls from answers it with the noindex 410 page, and
+        // a block scoped elsewhere leaves its preview alone. The rules were evaluated either way, so the
+        // click stream records the variant that would have been served.
+        if (client.IsCrawler && HasDestination(decision.Kind))
         {
             return new ResolveOutcome(
                 InterstitialResults.OgPreview(
@@ -700,7 +741,8 @@ public sealed class LinkResolver
         switch (decision.Kind)
         {
             case DecisionKind.Blocked:
-                return await GoneAsync(host, client, ResolveOutcomes.Blocked, cancellationToken);
+                // The owner's rule refused this request. Not an abuse finding, so not the quarantine page.
+                return await BlockedAsync(host, client, cancellationToken);
 
             case DecisionKind.Interstitial:
                 return await InterstitialAsync(host, slug, link, decision, client, consent, consentSignalPresent, clickId, IsProbe(context.Request), cancellationToken);
@@ -741,27 +783,46 @@ public sealed class LinkResolver
             }
 
             case DecisionKind.Gone:
-                return await GoneAsync(host, client, ResolveOutcomes.Gone, cancellationToken);
+                return await GoneAsync(host, client, cancellationToken);
 
             case DecisionKind.Preview:
             case DecisionKind.NotFound:
             default:
-                // No rule matched and the set carried no default. The validator refuses to store such a
-                // set, so reaching this is a data integrity problem rather than a
-                // client one — and it still ends in the deny-by-default answer.
+                // No rule matched and the set carried no default, or the stored set could not be read
+                // and the store handed over an empty one. The validator refuses to store either, so
+                // reaching this is a data integrity problem rather than a client one — and it still
+                // ends in the deny-by-default answer.
                 return NotServed(client, NotFoundReasons.NoMatchingRule);
         }
     }
 
+    /// <summary>
+    /// Whether a decision sends the visitor somewhere, which is the only kind of decision a crawler's
+    /// Open Graph document may stand in for.
+    /// </summary>
+    private static bool HasDestination(DecisionKind kind) =>
+        kind is DecisionKind.Web or DecisionKind.Store or DecisionKind.AppDirect or DecisionKind.Interstitial;
+
+    /// <summary>The 410 answer for a link withdrawn by abuse handling.</summary>
     private async ValueTask<ResolveOutcome> GoneAsync(
         string host,
         ClientContext client,
-        string metric,
         CancellationToken cancellationToken) =>
         new(
             InterstitialResults.Gone(client, await LoadDomainAsync(host, cancellationToken)),
-            metric,
-            string.Equals(metric, ResolveOutcomes.Blocked, StringComparison.Ordinal) ? DecisionNames.Blocked : DecisionNames.Gone,
+            ResolveOutcomes.Gone,
+            DecisionNames.Gone,
+            Reason: null);
+
+    /// <summary>The 410 answer for a request one of the link's own routing rules refuses.</summary>
+    private async ValueTask<ResolveOutcome> BlockedAsync(
+        string host,
+        ClientContext client,
+        CancellationToken cancellationToken) =>
+        new(
+            InterstitialResults.Blocked(client, await LoadDomainAsync(host, cancellationToken)),
+            ResolveOutcomes.Blocked,
+            DecisionNames.Blocked,
             Reason: null);
 
     private async ValueTask<ResolveOutcome> InterstitialAsync(
@@ -786,38 +847,20 @@ public sealed class LinkResolver
         // which the control plane allows only under the `full` consent mode (with the user's consent
         // recorded by the app at redemption time). Under `aggregate_only` and `off` the code could never
         // be redeemed, so issuing one would show the user a promise the product cannot keep — and under
-        // `off` it would also store a click identifier the mode says is never stored.
+        // `off` it would also store a click identifier the mode says is never stored. Nor is a code issued
+        // that the page will not show: switched off for the deployment, hidden by the page options, or
+        // on a deployment whose interstitial degrades to a 302.
         string? claimCode = null;
         if (!probe
             && client.Platform == Platform.Ios
             && storeBound
             && consent.EffectiveMode == ConsentMode.Full
+            && _claimCodeOptions.Enabled
+            && _interstitial is { Enabled: true, ShowClaimCode: true }
             && _claimCodes is not null
             && _claimCodeWriter is not null)
         {
-            ClaimCodeCredential credential = _claimCodes.Create();
-            DateTimeOffset now = _timeProvider.GetUtcNow();
-            var record = new ClaimCodeRecord
-            {
-                Id = Guid.CreateVersion7(),
-                TenantId = link.TenantId,
-                CodeHash = credential.Hash,
-                ClickId = string.IsNullOrEmpty(clickId) ? null : clickId,
-                LinkId = link.Id,
-                ExpiresAt = now.AddHours(1),
-                CreatedAt = now,
-            };
-            try
-            {
-                await _claimCodeWriter.WriteAsync(record, cancellationToken);
-
-                // Shown only once it is stored: a code the app cannot redeem is worse than none.
-                claimCode = credential.Code;
-            }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                _logger.LogWarning(ex, "Failed to persist claim code for click {ClickId}; the page is served without one", clickId);
-            }
+            claimCode = await IssueClaimCodeAsync(_claimCodes, _claimCodeWriter, link, clickId, cancellationToken);
         }
 
         // Deferred consent paradox fix: when a tenant/domain allows full attribution consent, the store
@@ -854,10 +897,66 @@ public sealed class LinkResolver
                 RoutingUrlBuilder.BuildDeeplinkUrl(decision, link, CustomScheme(link, client), clickId, consent),
                 await LoadDomainAsync(host, cancellationToken),
                 claimCode,
-                consentToken),
+                consentToken,
+                _claimCodeOptions.TtlMinutes),
             ResolveOutcomes.Interstitial,
             DecisionNames.Interstitial,
             Reason: null);
+    }
+
+    /// <summary>
+    /// Draws a claim code for this click and stores it, drawing again when the tenant already holds the
+    /// code live for another click.
+    /// </summary>
+    /// <returns>
+    /// The stored code, or <see langword="null"/> when none could be stored, in which case the page is
+    /// served without one.
+    /// </returns>
+    /// <remarks>
+    /// A code is shown only once its row is stored for this click: a code the app cannot redeem is worse
+    /// than none, and one whose row belongs to another click would attribute this install to that click.
+    /// </remarks>
+    private async ValueTask<string?> IssueClaimCodeAsync(
+        ClaimCodeGenerator generator,
+        IClaimCodeWriter writer,
+        LinkSnapshot link,
+        string clickId,
+        CancellationToken cancellationToken)
+    {
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+
+        try
+        {
+            for (int draw = 1; draw <= MaxClaimCodeDraws; draw++)
+            {
+                ClaimCodeCredential credential = generator.Create();
+                var record = new ClaimCodeRecord
+                {
+                    Id = Guid.CreateVersion7(),
+                    TenantId = link.TenantId,
+                    CodeHash = credential.Hash,
+                    ClickId = string.IsNullOrEmpty(clickId) ? null : clickId,
+                    LinkId = link.Id,
+                    ExpiresAt = now + _claimCodeOptions.Ttl,
+                    CreatedAt = now,
+                };
+
+                if (await writer.TryWriteAsync(record, cancellationToken))
+                {
+                    return credential.Code;
+                }
+
+                _metrics.RecordClaimCodeCollision(abandoned: draw == MaxClaimCodeDraws);
+            }
+
+            EdgeLog.ClaimCodeCollisionsExhausted(_logger, MaxClaimCodeDraws);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Failed to persist claim code for click {ClickId}; the page is served without one", clickId);
+        }
+
+        return null;
     }
 
     /// <summary>

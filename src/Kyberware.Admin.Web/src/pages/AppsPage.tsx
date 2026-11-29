@@ -403,7 +403,7 @@ function AppDrawer({
           <Field label={t('apps.field.customScheme')} hint={t('apps.field.customSchemeHint')} error={fieldError('custom_scheme')} optionalText={t('label.optional')}>
             {(p) => <input {...p} className="input mono" value={form.custom_scheme} onChange={(e) => setForm({ ...form, custom_scheme: e.target.value })} placeholder="myapp" />}
           </Field>
-          <Field label={t('apps.field.minAppVersion')} error={fieldError('min_app_version')} optionalText={t('label.optional')}>
+          <Field label={t('apps.field.minAppVersion')} hint={t('apps.field.minAppVersionHint')} error={fieldError('min_app_version')} optionalText={t('label.optional')}>
             {(p) => <input {...p} className="input mono" value={form.min_app_version} onChange={(e) => setForm({ ...form, min_app_version: e.target.value })} placeholder="1.0.0" />}
           </Field>
         </div>

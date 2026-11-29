@@ -3,8 +3,11 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.RegularExpressions;
 
+using Kyberware.Domain.Ports;
 using Kyberware.Domain.Routing;
 using Kyberware.Edge.Configuration;
+
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Kyberware.IntegrationTests.Edge;
 
@@ -233,6 +236,59 @@ public sealed partial class ResolveEndpointTests(KyberwareInfrastructureFixture 
     }
 
     [RequiresDockerFact]
+    public async Task Resolve_LinkWhoseStoredRulesCannotBeRead_IsACached404RatherThanA503()
+    {
+        // A routing_rules document that does not deserialize is a data problem in one row, not an
+        // outage. It used to escape the store as an exception: the edge answered 503, cached nothing
+        // and queried the row again on every request. It is now the ordinary 404, cached like any
+        // other link that does not serve, until the link is written again.
+        string host = TestSeed.UniqueHost("rules-unreadable");
+        Guid tenantId = await TestSeed.TenantAsync(Database, "rules-unreadable", cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
+
+        long linkId = await TestSeed.LinkAsync(
+            Database,
+            tenantId,
+            domainId,
+            "broken",
+            "https://example.test/broken",
+            """[{"id": "default", "then": {"action": "teleport"}}]""",
+            cancellationToken: Ct);
+
+        KyberwareTestHost<EdgeOptions> edge = StartEdge();
+        using HttpClient client = edge.CreateDirectClient();
+
+        using (HttpResponseMessage broken = await GetAsync(client, host, "broken", UserAgents.DesktopChrome))
+        using (HttpResponseMessage missing = await GetAsync(client, host, "neverexisted", UserAgents.DesktopChrome))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, broken.StatusCode);
+            await AssertIndistinguishableAsync(missing, broken);
+        }
+
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            "UPDATE links SET routing_rules = $2::jsonb WHERE id = $1",
+            [linkId, TestRules.WebDefault()],
+            Ct);
+
+        // Still 404: the answer came from the cache, not from another query of the row.
+        using (HttpResponseMessage cached = await GetAsync(client, host, "broken", UserAgents.DesktopChrome))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, cached.StatusCode);
+        }
+
+        // A write through the control plane invalidates the entry, and the repaired rules serve.
+        await edge.Services
+            .GetRequiredService<ILinkCacheInvalidator>()
+            .InvalidateLinkAsync(host, "broken", Ct);
+
+        using HttpResponseMessage repaired = await GetAsync(client, host, "broken", UserAgents.DesktopChrome);
+
+        Assert.Equal(HttpStatusCode.Found, repaired.StatusCode);
+        Assert.Equal("https://example.test/broken", repaired.Headers.Location?.GetLeftPart(UriPartial.Path));
+    }
+
+    [RequiresDockerFact]
     public async Task Resolve_FacebookExternalHit_Serves200HtmlWithOpenGraphTagsAndNoCampaignClick()
     {
         string host = TestSeed.UniqueHost("og-preview");
@@ -326,6 +382,149 @@ public sealed partial class ResolveEndpointTests(KyberwareInfrastructureFixture 
 
         Assert.Contains("""property="og:title""", body, StringComparison.Ordinal);
         Assert.Contains("Shared link", body, StringComparison.Ordinal);
+    }
+
+    [RequiresDockerTheory]
+    [InlineData(UserAgents.FacebookExternalHit)]
+    [InlineData(UserAgents.Googlebot)]
+    public async Task Resolve_CrawlerOnABlockedLink_Returns410WithoutTheTarget(string userAgent)
+    {
+        // The social fetchers cannot be confirmed, so anybody can send facebookexternalhit and be
+        // treated as one; a verified search crawler is a genuine one. Neither gets past a block: the
+        // rules decide first, and the Open Graph document, whose anchor would carry the destination
+        // the rule withholds, is only ever served in place of a redirect.
+        string host = TestSeed.UniqueHost("crawler-blocked");
+        Guid tenantId = await TestSeed.TenantAsync(Database, "crawler-blocked", "full", Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
+
+        long linkId = await TestSeed.LinkAsync(
+            Database,
+            tenantId,
+            domainId,
+            "switchedoff",
+            "https://withheld.example.test/target",
+            TestRules.KillSwitch(),
+            ogJson: """{"title":"Withheld sale","description":"Not for this audience"}""",
+            cancellationToken: Ct);
+
+        using HttpResponseMessage response = await GetAsync(host, "switchedoff", userAgent);
+
+        await AssertBlockPageWithoutTheTargetAsync(response);
+
+        await Eventually.TrueAsync(
+            async () => await ClickCountAsync(linkId) == 1L,
+            "the crawler's click event to reach the click stream",
+            Ct);
+
+        Assert.Equal(
+            1L,
+            await Sql.ScalarAsync<long>(
+                Database.DataSource,
+                "SELECT count(*) FROM click_events WHERE link_id = $1 AND is_bot = true AND decision = 'blocked'",
+                [linkId],
+                Ct));
+    }
+
+    [RequiresDockerFact]
+    public async Task Resolve_CrawlerMatchingAConditionalBlock_Returns410WithoutTheTarget()
+    {
+        // Language stands in for geography: the test edge has no GeoIP database, and both are
+        // conditions the crawler's own request decides.
+        string host = TestSeed.UniqueHost("crawler-geo-blocked");
+        Guid tenantId = await TestSeed.TenantAsync(Database, "crawler-geo-blocked", cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
+
+        _ = await TestSeed.LinkAsync(
+            Database,
+            tenantId,
+            domainId,
+            "regional",
+            "https://withheld.example.test/target",
+            TestRules.BlockLanguage("sk"),
+            ogJson: """{"title":"Withheld sale"}""",
+            cancellationToken: Ct);
+
+        using HttpResponseMessage response = await GetAsync(host, "regional", UserAgents.FacebookExternalHit, acceptLanguage: "sk-SK");
+
+        await AssertBlockPageWithoutTheTargetAsync(response);
+    }
+
+    [RequiresDockerFact]
+    public async Task Resolve_CrawlerTheBlockDoesNotMatch_StillGetsTheOpenGraphDocument()
+    {
+        // The same rule set for a crawler the block does not apply to: the rules send it to the web
+        // target, so it gets the preview in place of that redirect.
+        string host = TestSeed.UniqueHost("crawler-not-blocked");
+        Guid tenantId = await TestSeed.TenantAsync(Database, "crawler-not-blocked", cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
+
+        _ = await TestSeed.LinkAsync(
+            Database,
+            tenantId,
+            domainId,
+            "regional",
+            "https://served.example.test/target",
+            TestRules.BlockLanguage("sk"),
+            ogJson: """{"title":"Served sale"}""",
+            cancellationToken: Ct);
+
+        using HttpResponseMessage response = await GetAsync(host, "regional", UserAgents.FacebookExternalHit, acceptLanguage: "en-GB");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        string body = await response.Content.ReadAsStringAsync(Ct);
+
+        Assert.Contains("""property="og:title""", body, StringComparison.Ordinal);
+        Assert.Contains("Served sale", body, StringComparison.Ordinal);
+        Assert.Contains("https://served.example.test/target", body, StringComparison.Ordinal);
+    }
+
+    [RequiresDockerFact]
+    public async Task Resolve_BrowserOnABlockedLink_Returns410WithNeutralCopy()
+    {
+        // A blocking rule is the owner's geo block, time window or kill switch, not an abuse finding,
+        // so the page a refused visitor sees does not talk about abuse reports or appeals.
+        string host = TestSeed.UniqueHost("browser-blocked");
+        Guid tenantId = await TestSeed.TenantAsync(Database, "browser-blocked", cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
+
+        _ = await TestSeed.LinkAsync(
+            Database,
+            tenantId,
+            domainId,
+            "switchedoff",
+            "https://withheld.example.test/target",
+            TestRules.KillSwitch(),
+            cancellationToken: Ct);
+
+        using HttpResponseMessage response = await GetAsync(host, "switchedoff", UserAgents.DesktopChrome);
+
+        await AssertBlockPageWithoutTheTargetAsync(response);
+
+        string body = await response.Content.ReadAsStringAsync(Ct);
+
+        foreach (string quarantineCopy in new[] { "abuse", "appeal", "Digital Services Act" })
+        {
+            Assert.DoesNotContain(quarantineCopy, body, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    /// <summary>
+    /// The block page: 410 HTML, no redirect, no Open Graph document, and no trace of the destination
+    /// the rule withholds.
+    /// </summary>
+    private static async Task AssertBlockPageWithoutTheTargetAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.Gone, response.StatusCode);
+        Assert.Null(response.Headers.Location);
+        Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
+
+        string body = await response.Content.ReadAsStringAsync(Ct);
+
+        Assert.Contains("kyberware-page-blocked", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("og:title", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("Withheld sale", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("withheld.example.test", body, StringComparison.OrdinalIgnoreCase);
     }
 
     [RequiresDockerFact]
@@ -464,12 +663,16 @@ public sealed partial class ResolveEndpointTests(KyberwareInfrastructureFixture 
             Ct);
 
     /// <summary>Issues one resolve request against a freshly started edge.</summary>
-    private async Task<HttpResponseMessage> GetAsync(string host, string pathAndQuery, string userAgent)
+    private async Task<HttpResponseMessage> GetAsync(
+        string host,
+        string pathAndQuery,
+        string userAgent,
+        string? acceptLanguage = null)
     {
         KyberwareTestHost<EdgeOptions> edge = StartEdge();
         using HttpClient client = edge.CreateDirectClient();
 
-        return await GetAsync(client, host, pathAndQuery, userAgent);
+        return await GetAsync(client, host, pathAndQuery, userAgent, acceptLanguage);
     }
 
     /// <summary>Issues one resolve request through an existing client.</summary>
@@ -477,7 +680,8 @@ public sealed partial class ResolveEndpointTests(KyberwareInfrastructureFixture 
         HttpClient client,
         string host,
         string pathAndQuery,
-        string userAgent)
+        string userAgent,
+        string? acceptLanguage = null)
     {
         using HttpRequestMessage request = new(
             HttpMethod.Get,
@@ -485,6 +689,11 @@ public sealed partial class ResolveEndpointTests(KyberwareInfrastructureFixture 
 
         request.Headers.UserAgent.ParseAdd(userAgent);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/html"));
+
+        if (acceptLanguage is not null)
+        {
+            request.Headers.AcceptLanguage.ParseAdd(acceptLanguage);
+        }
 
         return await client.SendAsync(request, Ct);
     }

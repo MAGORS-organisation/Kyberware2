@@ -162,10 +162,14 @@ public sealed class DapperDomainConfigStore : IDomainConfigStore
                 continue;
             }
 
+            // The same exclusions as the iOS side, as Android 15+ dynamic rules. They can only narrow
+            // what the application's manifest claims, never widen it, and Android 14 and earlier
+            // ignore them.
             apps.Add(new AndroidAppEntry
             {
                 PackageName = packageName.Trim(),
                 Sha256CertFingerprints = fingerprints,
+                DynamicComponents = WellKnownBuilder.DefaultComponents,
             });
         }
 

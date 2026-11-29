@@ -11,6 +11,13 @@ namespace Kyberware.Domain.Routing;
 /// than <c>http</c> or <c>https</c>.
 /// </para>
 /// <para>
+/// It also makes every condition mean what it says. A condition value the engine cannot compare — an
+/// unknown platform or channel, a country that is not an ISO code, a version that is not a number — is
+/// not an error at resolve time; the rule just never matches. A rule whose <c>when</c> constrains
+/// nothing is the opposite failure: it matches everyone and hides every rule after it. Both are
+/// refused here, against the vocabulary of <see cref="RoutingEngine"/> itself.
+/// </para>
+/// <para>
 /// The rejection of a rule set without a default rule is the important one. Without it, a client that
 /// matches nothing would silently receive <c>404</c> for a link the marketer believes is live — the
 /// single most common way a hand-written rule set fails in production.
@@ -25,6 +32,16 @@ public static class RoutingRuleValidator
     public const int MaxJsonBytes = 64 * 1024;
 
     private static readonly IReadOnlyList<RoutingValidationError> NoErrors = [];
+
+    /// <summary>
+    /// The platform names a rule may list: exactly the names <see cref="PlatformNames.From"/> produces
+    /// for the members of <see cref="Platform"/>, so the vocabulary cannot drift from what the engine
+    /// compares a rule against.
+    /// </summary>
+    private static readonly string[] PlatformVocabulary = NamesOf<Platform>(PlatformNames.From);
+
+    /// <summary>The channel names a rule may list, derived from <see cref="ChannelNames.From"/> the same way.</summary>
+    private static readonly string[] ChannelVocabulary = NamesOf<ClientChannel>(ChannelNames.From);
 
     /// <summary>
     /// Validates a rule set and returns every problem found, rather than stopping at the first one, so
@@ -266,10 +283,264 @@ public static class RoutingRuleValidator
         }
     }
 
+    /// <summary>
+    /// Checks every condition value against what <see cref="RoutingEngine"/> can actually compare it
+    /// with. A value outside that vocabulary is not an error at resolve time — it simply never matches —
+    /// which is exactly why it has to be refused here: a rule scoped to <c>"iphone"</c> would otherwise
+    /// be stored, shown as live, and send nobody anywhere.
+    /// </summary>
     private static void ValidateCondition(RuleCondition when, int index, List<RoutingValidationError> errors)
     {
+        if (IsCatchAll(when))
+        {
+            errors.Add(new RoutingValidationError(
+                RulePath(index, ".when"),
+                "The condition is empty, so the rule matches every client and no rule after it can ever match. "
+                + "Add at least one condition, or omit \"when\" to make this the default rule."));
+        }
+
+        ValidateValues(when.Platform, index, ".when.platform", CheckPlatform, errors);
+        ValidateValues(when.Channel, index, ".when.channel", CheckChannel, errors);
+        ValidateValues(when.Country, index, ".when.country", CheckCountry, errors);
+        ValidateValues(when.Region, index, ".when.region", CheckRegion, errors);
+        ValidateValues(when.Language, index, ".when.language", CheckLanguage, errors);
+        ValidateVersion(when.OsVersion, index, ".when.os_version", errors);
+        ValidateVersion(when.AppVersion, index, ".when.app_version", errors);
         ValidateAb(when.Ab, index, errors);
         ValidateTimeWindow(when.TimeWindow, index, errors);
+    }
+
+    /// <summary>
+    /// True when no property of the condition constrains anything. <see cref="RoutingEngine"/> skips a
+    /// property that is absent, an empty array, a version predicate without a bound or a time window
+    /// without a component, so such a condition matches every client: on a rule that is not the
+    /// default, it shadows every rule after it, the default included.
+    /// </summary>
+    private static bool IsCatchAll(RuleCondition when) =>
+        when.Platform is not { Length: > 0 }
+        && when.OsVersion is not { HasBound: true }
+        && when.AppVersion is not { HasBound: true }
+        && when.Country is not { Length: > 0 }
+        && when.Region is not { Length: > 0 }
+        && when.Language is not { Length: > 0 }
+        && when.Channel is not { Length: > 0 }
+        && when.TimeWindow is not { HasConstraint: true }
+        && when.Ab is not { Length: > 0 };
+
+    /// <summary>
+    /// Checks each entry of a list-valued condition. The engine trims an entry and ignores its case, so
+    /// the check does too; a blank entry is refused because the engine skips it, and a list holding
+    /// nothing else can then never match.
+    /// </summary>
+    private static void ValidateValues(
+        string[]? values,
+        int index,
+        string field,
+        Func<string, string?> check,
+        List<RoutingValidationError> errors)
+    {
+        if (values is null)
+        {
+            return;
+        }
+
+        for (int v = 0; v < values.Length; v++)
+        {
+            string? value = values[v];
+            string? error = string.IsNullOrWhiteSpace(value)
+                ? "An empty value can never match; remove it."
+                : check(value.Trim());
+
+            if (error is not null)
+            {
+                errors.Add(new RoutingValidationError(RulePath(index, FormattableString.Invariant($"{field}[{v}]")), error));
+            }
+        }
+    }
+
+    private static string? CheckPlatform(string value) =>
+        IsOneOf(value, PlatformVocabulary)
+            ? null
+            : FormattableString.Invariant($"Unknown platform \"{value}\". Allowed: {string.Join(", ", PlatformVocabulary)}.");
+
+    private static string? CheckChannel(string value) =>
+        IsOneOf(value, ChannelVocabulary)
+            ? null
+            : FormattableString.Invariant($"Unknown channel \"{value}\". Allowed: {string.Join(", ", ChannelVocabulary)}.");
+
+    /// <summary>The GeoIP lookup reports ISO 3166-1 alpha-2 codes; the engine compares them ignoring case.</summary>
+    private static string? CheckCountry(string value) =>
+        value.Length == 2 && char.IsAsciiLetter(value[0]) && char.IsAsciiLetter(value[1])
+            ? null
+            : FormattableString.Invariant($"\"{value}\" is not an ISO 3166-1 alpha-2 country code such as \"SK\".");
+
+    /// <summary>
+    /// The GeoIP lookup reports the subdivision part of an ISO 3166-2 code, which is one to three
+    /// letters or digits: <c>"BL"</c> for SK-BL, never the whole code.
+    /// </summary>
+    private static string? CheckRegion(string value) =>
+        value.Length is >= 1 and <= 3 && IsAsciiLettersOrDigits(value)
+            ? null
+            : FormattableString.Invariant(
+                $"\"{value}\" is not a region code. Use the subdivision part of an ISO 3166-2 code as the GeoIP database reports it: one to three letters or digits, such as \"BL\" for SK-BL.");
+
+    /// <summary>
+    /// The engine compares the primary subtag only, which is a two- or three-letter ISO 639 code in
+    /// every tag a browser announces. Further subtags, separated by <c>'-'</c> or <c>'_'</c> as the
+    /// engine accepts, are allowed but play no part in the match.
+    /// </summary>
+    private static string? CheckLanguage(string value)
+    {
+        string[] subtags = value.Split(['-', '_']);
+        bool wellFormed = subtags[0].Length is 2 or 3 && IsAsciiLetters(subtags[0]);
+
+        for (int s = 1; wellFormed && s < subtags.Length; s++)
+        {
+            wellFormed = subtags[s].Length is >= 1 and <= 8 && IsAsciiLettersOrDigits(subtags[s]);
+        }
+
+        return wellFormed
+            ? null
+            : FormattableString.Invariant(
+                $"\"{value}\" is not a language tag such as \"sk\" or \"sk-SK\"; the rule is matched on its two- or three-letter primary subtag.");
+    }
+
+    /// <summary>
+    /// Checks each bound against <see cref="VersionComparer"/>, and the bounds against each other: a
+    /// predicate that no version can satisfy is a rule that never matches.
+    /// </summary>
+    private static void ValidateVersion(VersionPredicate? predicate, int index, string field, List<RoutingValidationError> errors)
+    {
+        if (predicate is null)
+        {
+            return;
+        }
+
+        bool wellFormed = ValidateBound(predicate.Eq, index, field + ".eq", errors);
+        wellFormed &= ValidateBound(predicate.Gt, index, field + ".gt", errors);
+        wellFormed &= ValidateBound(predicate.Gte, index, field + ".gte", errors);
+        wellFormed &= ValidateBound(predicate.Lt, index, field + ".lt", errors);
+        wellFormed &= ValidateBound(predicate.Lte, index, field + ".lte", errors);
+
+        if (wellFormed && !IsSatisfiable(predicate))
+        {
+            errors.Add(new RoutingValidationError(
+                RulePath(index, field),
+                "The version bounds exclude every version, so the rule can never match."));
+        }
+    }
+
+    private static bool ValidateBound(string? bound, int index, string field, List<RoutingValidationError> errors)
+    {
+        if (bound is null || VersionComparer.IsWellFormed(bound))
+        {
+            return true;
+        }
+
+        errors.Add(new RoutingValidationError(
+            RulePath(index, field),
+            FormattableString.Invariant(
+                $"\"{bound}\" is not a version such as \"17.4\"; a bound is compared numerically, one dot-separated component at a time.")));
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether at least one version satisfies every bound. With <c>eq</c> set only that version can,
+    /// so it decides on its own; otherwise the strictest lower bound has to sit below the strictest
+    /// upper bound, or at it when both are inclusive.
+    /// </summary>
+    private static bool IsSatisfiable(VersionPredicate predicate)
+    {
+        if (predicate.Eq is { } eq)
+        {
+            return predicate.Matches(eq);
+        }
+
+        string? lower = predicate.Gte;
+        bool lowerInclusive = true;
+
+        if (predicate.Gt is { } gt && (lower is null || VersionComparer.Compare(gt, lower) >= 0))
+        {
+            lower = gt;
+            lowerInclusive = false;
+        }
+
+        string? upper = predicate.Lte;
+        bool upperInclusive = true;
+
+        if (predicate.Lt is { } lt && (upper is null || VersionComparer.Compare(lt, upper) <= 0))
+        {
+            upper = lt;
+            upperInclusive = false;
+        }
+
+        if (lower is null || upper is null)
+        {
+            return true;
+        }
+
+        int order = VersionComparer.Compare(lower, upper);
+
+        return order < 0 || (order == 0 && lowerInclusive && upperInclusive);
+    }
+
+    private static bool IsOneOf(string value, string[] vocabulary)
+    {
+        foreach (string candidate in vocabulary)
+        {
+            if (string.Equals(candidate, value, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsAsciiLetters(string value)
+    {
+        foreach (char c in value)
+        {
+            if (!char.IsAsciiLetter(c))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsAsciiLettersOrDigits(string value)
+    {
+        foreach (char c in value)
+        {
+            if (!char.IsAsciiLetterOrDigit(c))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Every distinct name a mapping produces over the members of an enumeration, in member order.</summary>
+    private static string[] NamesOf<TEnum>(Func<TEnum, string> name)
+        where TEnum : struct, Enum
+    {
+        var names = new List<string>();
+
+        foreach (TEnum member in Enum.GetValues<TEnum>())
+        {
+            string candidate = name(member);
+
+            if (!names.Contains(candidate))
+            {
+                names.Add(candidate);
+            }
+        }
+
+        return [.. names];
     }
 
     private static void ValidateAb(AbVariant[]? variants, int index, List<RoutingValidationError> errors)

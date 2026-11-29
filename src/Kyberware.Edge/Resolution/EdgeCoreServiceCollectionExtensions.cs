@@ -41,7 +41,7 @@ public static class EdgeCoreServiceCollectionExtensions
     /// <param name="services">The service collection.</param>
     /// <param name="configuration">
     /// The application configuration. Read: <c>Kyberware:Edge</c>, <c>Kyberware:Edge:Interstitial</c>,
-    /// <c>Kyberware:Edge:BotDetection</c>, <c>Kyberware:Edge:GeoIp</c>, <c>Kyberware:Edge:Security</c>,
+    /// <c>Kyberware:Edge:ClaimCode</c>, <c>Kyberware:Edge:BotDetection</c>, <c>Kyberware:Edge:GeoIp</c>, <c>Kyberware:Edge:Security</c>,
     /// <c>Kyberware:Edge:Network</c> and <c>Kyberware:Privacy</c>.
     /// </param>
     /// <returns>The same collection, for chaining.</returns>
@@ -99,6 +99,7 @@ public static class EdgeCoreServiceCollectionExtensions
         Bind<EdgeOptions>(services, configuration, EdgeOptions.SectionName);
 
         Bind<InterstitialOptions>(services, configuration, InterstitialOptions.SectionName);
+        Bind<EdgeClaimCodeOptions>(services, configuration, EdgeClaimCodeOptions.SectionName);
 
         Bind<BotDetectionOptions>(services, configuration, BotDetectionOptions.SectionName);
         Bind<GeoIpOptions>(services, configuration, GeoIpOptions.SectionName);

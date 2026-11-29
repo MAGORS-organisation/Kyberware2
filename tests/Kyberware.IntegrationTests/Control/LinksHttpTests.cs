@@ -198,6 +198,38 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
     }
 
     [RequiresDockerFact]
+    public async Task Create_WithAConditionTheEdgeCanNeverMatch_Is400InvalidRoutingRulesOnThatValue()
+    {
+        // "iphone" is not a platform the edge reports and an empty "when" matches everybody. Both used
+        // to be stored; the first then sent nobody to the store, the second hid every rule after it.
+        Fixture fixture = await SeedAsync("links-vocabulary");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage response = await fixture.Key.PostRawAsync(
+            client,
+            "/api/v1/links",
+            Body(fixture.DomainId, """
+                "routing_rules": [
+                  {"id": "iphones", "when": {"platform": ["ios", "iphone"]}, "then": {"action": "web", "url": "https://example.com/ios"}},
+                  {"id": "everyone", "when": {}, "then": {"action": "web", "url": "https://example.com/all"}},
+                  {"id": "default", "then": {"action": "web", "url": "https://example.com"}}
+                ]
+                """),
+            Ct);
+
+        JsonElement problem = await AssertProblemAsync(response, HttpStatusCode.BadRequest, ProblemCodes.InvalidRoutingRules, null);
+        JsonElement errors = problem.GetProperty("errors");
+
+        Assert.True(errors.TryGetProperty("routing_rules[0].when.platform[1]", out JsonElement platform));
+        Assert.Contains("iphone", platform[0].GetString(), StringComparison.Ordinal);
+        Assert.True(errors.TryGetProperty("routing_rules[1].when", out _));
+        Assert.Equal(2, errors.EnumerateObject().Count());
+        Assert.Equal(
+            0L,
+            await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM links WHERE tenant_id = $1", [fixture.TenantId], Ct));
+    }
+
+    [RequiresDockerFact]
     public async Task Create_WithAnAbsoluteDeeplinkPath_IsValidationFailedOnThatField()
     {
         Fixture fixture = await SeedAsync("links-deeplink");

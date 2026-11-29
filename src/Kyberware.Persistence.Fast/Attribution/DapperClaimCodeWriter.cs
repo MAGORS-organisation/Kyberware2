@@ -17,8 +17,10 @@ public sealed class DapperClaimCodeWriter : IClaimCodeWriter
 {
     // A code is six letters, so the same code is eventually issued twice. When the earlier row is
     // spent (expired or consumed) the new click takes it over; skipping the insert instead would
-    // leave the person who was just shown this code holding one that redeems as "expired" or as
-    // somebody else's click. Only a row that is still live is left alone.
+    // leave the person who was just shown this code holding one that redeems as "expired". A row
+    // that is still live is left alone: the statement then affects no row, and the writer reports
+    // that, so the caller draws another code instead of showing one that redeems as somebody else's
+    // click.
     private const string InsertSql = """
         INSERT INTO claim_codes (id, tenant_id, code_hash, click_id, link_id, expires_at, created_at)
         VALUES (@id, @tenant_id, @code_hash, @click_id, @link_id, @expires_at, @created_at)
@@ -46,7 +48,7 @@ public sealed class DapperClaimCodeWriter : IClaimCodeWriter
     }
 
     /// <inheritdoc />
-    public async ValueTask WriteAsync(ClaimCodeRecord record, CancellationToken cancellationToken)
+    public async ValueTask<bool> TryWriteAsync(ClaimCodeRecord record, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(record);
 
@@ -64,6 +66,9 @@ public sealed class DapperClaimCodeWriter : IClaimCodeWriter
         command.Parameters.Add(new NpgsqlParameter("expires_at", NpgsqlDbType.TimestampTz) { Value = record.ExpiresAt });
         command.Parameters.Add(new NpgsqlParameter("created_at", NpgsqlDbType.TimestampTz) { Value = record.CreatedAt });
 
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        // One row for an insert or a takeover of a spent row; none when a live row kept the code.
+        int written = await command.ExecuteNonQueryAsync(cancellationToken);
+
+        return written == 1;
     }
 }

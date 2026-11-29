@@ -1,4 +1,5 @@
 using Kyberware.Control.Features.Shared;
+using Kyberware.Control.Features.Webhooks;
 using Kyberware.Control.Identity;
 using Kyberware.Control.Infrastructure;
 
@@ -138,6 +139,7 @@ public sealed class LinkWriteService
     private readonly IUrlSafetyChecker _safety;
     private readonly SnowflakeIdGenerator _ids;
     private readonly LinkTemplateStore _templates;
+    private readonly TimeProvider _timeProvider;
 
     /// <summary>Creates the service.</summary>
     /// <param name="links">Link storage.</param>
@@ -147,6 +149,7 @@ public sealed class LinkWriteService
     /// <param name="safety">The target URL safety pipeline.</param>
     /// <param name="ids">Mints the time-ordered link identifier before the insert.</param>
     /// <param name="templates">Campaign templates, which prefill a new link.</param>
+    /// <param name="timeProvider">Clock, for the instant a webhook event reports.</param>
     public LinkWriteService(
         LinkRepository links,
         DomainRepository domains,
@@ -154,7 +157,8 @@ public sealed class LinkWriteService
         ISlugGenerator slugs,
         IUrlSafetyChecker safety,
         SnowflakeIdGenerator ids,
-        LinkTemplateStore templates)
+        LinkTemplateStore templates,
+        TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(links);
         ArgumentNullException.ThrowIfNull(domains);
@@ -163,6 +167,7 @@ public sealed class LinkWriteService
         ArgumentNullException.ThrowIfNull(safety);
         ArgumentNullException.ThrowIfNull(ids);
         ArgumentNullException.ThrowIfNull(templates);
+        ArgumentNullException.ThrowIfNull(timeProvider);
 
         _links = links;
         _domains = domains;
@@ -171,6 +176,7 @@ public sealed class LinkWriteService
         _safety = safety;
         _ids = ids;
         _templates = templates;
+        _timeProvider = timeProvider;
     }
 
     /// <summary>Creates one link.</summary>
@@ -307,7 +313,11 @@ public sealed class LinkWriteService
 
         try
         {
-            await _links.AddAsync(link, caller.ActorId, cancellationToken);
+            await _links.AddAsync(
+                link,
+                caller.ActorId,
+                stored => Announce(WebhookEventTypes.LinkCreated, stored),
+                cancellationToken);
         }
         catch (DbUpdateException exception) when (IsUniqueViolation(exception))
         {
@@ -462,7 +472,12 @@ public sealed class LinkWriteService
 
         try
         {
-            await _links.UpdateAsync(link, caller.ActorId, request.ChangeNote, cancellationToken);
+            await _links.UpdateAsync(
+                link,
+                caller.ActorId,
+                request.ChangeNote,
+                stored => Announce(WebhookEventTypes.LinkUpdated, stored),
+                cancellationToken);
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -485,6 +500,36 @@ public sealed class LinkWriteService
         }
 
         return LinkWriteOutcome.Success(link, domain.Host);
+    }
+
+    /// <summary>
+    /// Renders the webhook event that announces a stored link.
+    /// </summary>
+    /// <param name="eventType">
+    /// <see cref="WebhookEventTypes.LinkCreated"/> or <see cref="WebhookEventTypes.LinkUpdated"/>.
+    /// </param>
+    /// <param name="link">The link as it is being stored: slug normalized, version bumped.</param>
+    /// <returns>The event, which the repository writes to the outbox in the transaction of the write.</returns>
+    /// <remarks>
+    /// Identifiers only, never the target or the rules: the event says which link changed, and the
+    /// receiver reads the link through the API with credentials that entitle it to the content. The
+    /// version lets a receiver that sees two events out of order keep the later one.
+    /// </remarks>
+    private OutboxEvent Announce(string eventType, Link link)
+    {
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+
+        Dictionary<string, string> data = new(StringComparer.Ordinal)
+        {
+            ["link_id"] = link.Id.ToString(CultureInfo.InvariantCulture),
+            ["domain_id"] = link.DomainId.ToString(),
+            ["slug"] = link.Slug,
+            ["version"] = link.Version.ToString(CultureInfo.InvariantCulture),
+        };
+
+        return new OutboxEvent(
+            eventType,
+            WebhookEventTypes.Render(eventType, Guid.CreateVersion7(now), now, data));
     }
 
     /// <summary>
