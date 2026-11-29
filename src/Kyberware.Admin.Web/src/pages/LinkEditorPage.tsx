@@ -7,7 +7,7 @@ import { JsonView } from '../components/JsonView';
 import { PageHeader } from '../components/PageHeader';
 import { useToast } from '../components/ToastContext';
 import { appendUtm, fromLocalInput, parseList, toLocalInput } from '../domain/format';
-import { defaultRule, hasDefaultRule, isDefaultRule, normalizeRules, platformFallbackRules, validateRules } from '../domain/routingRules';
+import { canonicalCondition, defaultRule, hasDefaultRule, isDefaultRule, normalizeRules, platformFallbackRules, validateRules } from '../domain/routingRules';
 import { useAsync } from '../hooks/useAsync';
 import { useI18n } from '../i18n';
 import { RuleBuilder } from './links/RuleBuilder';
@@ -59,7 +59,7 @@ function formFrom(link: LinkResponse): LinkForm {
     description: link.description ?? '',
     target_url: link.target_url,
     deeplink_path: link.deeplink_path ?? '',
-    routing_rules: link.routing_rules.map((r) => ({ ...r, when: r.when ?? null })),
+    routing_rules: link.routing_rules.map((r) => ({ ...r, when: r.when ? canonicalCondition(r.when) : null })),
     og: { type: 'website', twitter_card: 'summary_large_image', ...(link.og ?? {}) },
     utm: Object.entries(link.utm ?? {}).map(([key, value]) => ({ key, value })),
     tags: link.tags.join(', '),
