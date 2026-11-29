@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Kyberware.Domain.Primitives;
 using Kyberware.Domain.WellKnown;
 using Xunit;
 
@@ -156,8 +157,79 @@ public sealed class WellKnownBuilderTests
         Assert.Contains(components, c => c.Fragment == "no_dl" && c.Exclude == true);
         Assert.Contains(components, c => c.Path == "/.well-known/*" && c.Exclude == true);
         Assert.Contains(components, c => c.Path == "/api/*" && c.Exclude == true);
+        Assert.Contains(components, c => c.Path == "/v1/*" && c.Exclude == true);
+        Assert.Contains(components, c => c.Path == "/admin" && c.Exclude == true);
+        Assert.Contains(components, c => c.Path == "/admin/*" && c.Exclude == true);
+        Assert.Contains(components, c => c.Path == "/abuse-reports/*" && c.Exclude == true);
+        Assert.Contains(components, c => c.Path == "/static/*" && c.Exclude == true);
         Assert.Contains(components, c => c.Path == "/healthz" && c.Exclude == true);
+        Assert.Contains(components, c => c.Path == "/*/qr" && c.Exclude == true);
         Assert.Contains(components, c => c.Path == "/*" && c.Exclude != true);
+    }
+
+    [Fact]
+    public void DefaultComponents_ExcludeEveryReservedSegmentOnItsOwnAndBelowIt()
+    {
+        // Generated from SlugPolicy.Reserved, so a segment added there is excluded here too. A slug
+        // that can never exist is a path the edge or the control plane serves itself.
+        IReadOnlyList<AasaComponent> components = WellKnownBuilder.DefaultComponents;
+
+        Assert.All(SlugPolicy.Reserved, segment =>
+        {
+            Assert.False(OpensTheApplication(components, "/" + segment), "/" + segment);
+            Assert.False(OpensTheApplication(components, "/" + segment + "/"), "/" + segment + "/");
+            Assert.False(OpensTheApplication(components, "/" + segment + "/x/y"), "/" + segment + "/x/y");
+        });
+    }
+
+    [Fact]
+    public void DefaultComponents_ReservedSegmentsCarryNoWildcard()
+    {
+        // The segments are copied into patterns verbatim; "*" or "?" in one would widen the exclusion
+        // to paths that are links.
+        Assert.All(SlugPolicy.Reserved, segment =>
+        {
+            Assert.DoesNotContain('*', segment);
+            Assert.DoesNotContain('?', segment);
+        });
+    }
+
+    [Theory]
+    [InlineData("/abc", true)]
+    [InlineData("/Ab3dEf9h", true)]
+    [InlineData("/administrator", true)]
+    [InlineData("/api-docs", true)]
+    [InlineData("/statically", true)]
+    [InlineData("/admin", false)]
+    [InlineData("/ADMIN", false)]
+    [InlineData("/admin/", false)]
+    [InlineData("/admin/links/42", false)]
+    [InlineData("/v1/links", false)]
+    [InlineData("/api/v1/links", false)]
+    [InlineData("/abuse-reports", false)]
+    [InlineData("/abuse-reports/new", false)]
+    [InlineData("/.well-known/apple-app-site-association", false)]
+    [InlineData("/_dl/consent", false)]
+    [InlineData("/static/kyberware.v1.css", false)]
+    [InlineData("/robots.txt", false)]
+    [InlineData("/favicon.ico", false)]
+    [InlineData("/healthz", false)]
+    [InlineData("/readyz", false)]
+    [InlineData("/metrics", false)]
+    [InlineData("/scalar/v1", false)]
+    [InlineData("/openapi/v1.json", false)]
+    [InlineData("/abc/qr", false)]
+    [InlineData("/abc/QR", false)]
+    public void DefaultComponents_OpenTheApplicationOnLinksOnly(string path, bool opens)
+    {
+        Assert.Equal(opens, OpensTheApplication(WellKnownBuilder.DefaultComponents, path));
+    }
+
+    [Fact]
+    public void DefaultComponents_OptOutFragmentKeepsALinkOnTheWeb()
+    {
+        Assert.False(OpensTheApplication(WellKnownBuilder.DefaultComponents, "/abc", "no_dl"));
+        Assert.True(OpensTheApplication(WellKnownBuilder.DefaultComponents, "/abc", "other"));
     }
 
     [Fact]
@@ -167,6 +239,8 @@ public sealed class WellKnownBuilderTests
         IReadOnlyList<AasaComponent> components = WellKnownBuilder.DefaultComponents;
 
         Assert.Equal("/*", components[^1].Path);
+        Assert.NotEqual(true, components[^1].Exclude);
+        Assert.All(components.Take(components.Count - 1), c => Assert.True(c.Exclude));
     }
 
     [Fact]
@@ -272,6 +346,71 @@ public sealed class WellKnownBuilderTests
     }
 
     [Fact]
+    public void BuildAssetLinks_DynamicComponents_CarryOnlyTheKeysAndroidDocuments()
+    {
+        // Android discards the whole rule set when a field is malformed, so Apple's extra keys stay
+        // out of assetlinks.json.
+        AndroidAppEntry app = AndroidApp with
+        {
+            DynamicComponents =
+            [
+                new AasaComponent
+                {
+                    Path = "/product/*",
+                    Query = new Dictionary<string, string>(StringComparer.Ordinal) { ["in_app"] = "true" },
+                    Exclude = true,
+                    CaseSensitive = false,
+                    PercentEncoded = false,
+                    Comment = "Product pages.",
+                },
+            ],
+        };
+
+        WellKnownDocument document = Require(WellKnownBuilder.BuildAssetLinks([app]));
+
+        Assert.DoesNotContain("comment", document.Json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("caseSensitive", document.Json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("percentEncoded", document.Json, StringComparison.OrdinalIgnoreCase);
+
+        using JsonDocument parsed = JsonDocument.Parse(document.Json);
+        JsonElement component = parsed.RootElement[0]
+            .GetProperty("relation_extensions")
+            .GetProperty("delegate_permission/common.handle_all_urls")
+            .GetProperty("dynamic_app_link_components")[0];
+
+        Assert.Equal("/product/*", component.GetProperty("/").GetString());
+        Assert.Equal("true", component.GetProperty("?").GetProperty("in_app").GetString());
+        Assert.True(component.GetProperty("exclude").GetBoolean());
+    }
+
+    [Fact]
+    public void BuildAssetLinks_DefaultComponents_AreTheIosRulesInTheSameOrder()
+    {
+        AndroidAppEntry app = AndroidApp with { DynamicComponents = WellKnownBuilder.DefaultComponents };
+
+        WellKnownDocument document = Require(WellKnownBuilder.BuildAssetLinks([app]));
+
+        using JsonDocument parsed = JsonDocument.Parse(document.Json);
+        JsonElement components = parsed.RootElement[0]
+            .GetProperty("relation_extensions")
+            .GetProperty("delegate_permission/common.handle_all_urls")
+            .GetProperty("dynamic_app_link_components");
+
+        IReadOnlyList<AasaComponent> expected = WellKnownBuilder.DefaultComponents;
+
+        Assert.Equal(expected.Count, components.GetArrayLength());
+
+        for (int i = 0; i < expected.Count; i++)
+        {
+            JsonElement component = components[i];
+
+            Assert.Equal(expected[i].Path, component.TryGetProperty("/", out JsonElement path) ? path.GetString() : null);
+            Assert.Equal(expected[i].Fragment, component.TryGetProperty("#", out JsonElement fragment) ? fragment.GetString() : null);
+            Assert.Equal(expected[i].Exclude, component.TryGetProperty("exclude", out JsonElement exclude) ? exclude.GetBoolean() : null);
+        }
+    }
+
+    [Fact]
     public void BuildAssetLinks_WithoutDynamicComponents_OmitsTheRelationExtensions()
     {
         WellKnownDocument document = Require(WellKnownBuilder.BuildAssetLinks([AndroidApp]));
@@ -349,4 +488,75 @@ public sealed class WellKnownBuilderTests
         Assert.NotNull(document);
         return document;
     }
+
+    /// <summary>
+    /// Apple's evaluation of a component list: the first component whose path and fragment both match
+    /// decides, an absent pattern matches anything, and no match at all keeps the URL on the web.
+    /// </summary>
+    private static bool OpensTheApplication(IReadOnlyList<AasaComponent> components, string path, string? fragment = null)
+    {
+        foreach (AasaComponent component in components)
+        {
+            bool ignoreCase = component.CaseSensitive == false;
+
+            if (component.Path is not null && !Matches(component.Path, path, ignoreCase))
+            {
+                continue;
+            }
+
+            if (component.Fragment is not null && (fragment is null || !Matches(component.Fragment, fragment, ignoreCase)))
+            {
+                continue;
+            }
+
+            return component.Exclude != true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Apple's wildcards: <c>*</c> matches any run of characters, slashes included, and <c>?</c>
+    /// exactly one.
+    /// </summary>
+    private static bool Matches(string pattern, string value, bool ignoreCase)
+    {
+        int p = 0;
+        int v = 0;
+        int star = -1;
+        int resume = 0;
+
+        while (v < value.Length)
+        {
+            if (p < pattern.Length && pattern[p] == '*')
+            {
+                star = p++;
+                resume = v;
+            }
+            else if (p < pattern.Length && (pattern[p] == '?' || SameChar(pattern[p], value[v], ignoreCase)))
+            {
+                p++;
+                v++;
+            }
+            else if (star >= 0)
+            {
+                p = star + 1;
+                v = ++resume;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        while (p < pattern.Length && pattern[p] == '*')
+        {
+            p++;
+        }
+
+        return p == pattern.Length;
+    }
+
+    private static bool SameChar(char a, char b, bool ignoreCase) =>
+        ignoreCase ? char.ToLowerInvariant(a) == char.ToLowerInvariant(b) : a == b;
 }

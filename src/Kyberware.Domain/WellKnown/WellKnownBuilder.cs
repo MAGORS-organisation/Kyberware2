@@ -19,6 +19,7 @@ public static class WellKnownBuilder
     private const string HandleAllUrlsRelation = "delegate_permission/common.handle_all_urls";
     private const string AndroidAppNamespace = "android_app";
     private const int MaxFingerprintLength = 128;
+    private const string ReservedPathComment = "Reserved path: served by Kyberware itself, never a link.";
 
     private static readonly IReadOnlyList<string> HandleAllUrls = [HandleAllUrlsRelation];
 
@@ -26,19 +27,26 @@ public static class WellKnownBuilder
     /// The component set applied to an application that does not declare its own.
     /// </summary>
     /// <remarks>
-    /// Apple evaluates components in order, so the exclusions come first. Excluding
-    /// <c>/.well-known/*</c> matters in particular: without it, a device fetching the association file
-    /// itself can be bounced into the application. The <c>no_dl</c> fragment is the documented per-link
-    /// opt-out that lets a user or an operator reach the web page on purpose.
+    /// <para>
+    /// Apple evaluates components in order and the first match decides, so every exclusion comes
+    /// before the final <c>/*</c>. Android 15+ evaluates <c>dynamic_app_link_components</c> the same
+    /// way. The <c>no_dl</c> fragment is the documented per-link opt-out that lets a user or an
+    /// operator reach the web page on purpose.
+    /// </para>
+    /// <para>
+    /// The path exclusions are generated from <see cref="SlugPolicy.Reserved"/>, so the two lists
+    /// cannot drift apart: a segment that can never be a slug is one the edge or the control plane
+    /// serves itself (the well-known files, the API, the admin console, abuse reports, the probes, the
+    /// static files), and opening the application there takes the page away from the person who asked
+    /// for it. Excluding <c>/.well-known/*</c> matters in particular: without it, a device fetching
+    /// the association file itself can be bounced into the application. Each segment is excluded both
+    /// on its own and with anything below it, because <c>/admin/*</c> does not match <c>/admin</c> and
+    /// <c>/admin*</c> would also match <c>/administrator</c>, a valid custom slug. <c>/*/qr</c> is the
+    /// QR code image of a link, not the link. On iOS the exclusions ignore case, as
+    /// <see cref="SlugPolicy.IsReserved"/> does; Android's format has no such switch.
+    /// </para>
     /// </remarks>
-    public static IReadOnlyList<AasaComponent> DefaultComponents { get; } =
-    [
-        new AasaComponent { Fragment = "no_dl", Exclude = true, Comment = "Opt-out fragment: never open the application." },
-        new AasaComponent { Path = "/.well-known/*", Exclude = true, Comment = "Never open the application on well-known files." },
-        new AasaComponent { Path = "/api/*", Exclude = true, Comment = "API surface is not a deep link." },
-        new AasaComponent { Path = "/healthz", Exclude = true, Comment = "Health probe is not a deep link." },
-        new AasaComponent { Path = "/*", Comment = "All other paths." },
-    ];
+    public static IReadOnlyList<AasaComponent> DefaultComponents { get; } = BuildDefaultComponents();
 
     /// <summary>
     /// Builds the <c>apple-app-site-association</c> document for one host.
@@ -105,7 +113,8 @@ public static class WellKnownBuilder
     /// <remarks>
     /// Dynamic components are written under <c>relation_extensions</c> using Apple's <c>"/"</c> and
     /// <c>"#"</c> keys, which is what Android 15+ expects. The older <c>pathPattern</c> notation is never
-    /// emitted: it parses, it validates, and it silently does nothing.
+    /// emitted: it parses, it validates, and it silently does nothing. Only the keys Android documents
+    /// are written; see <see cref="ForAndroid"/>.
     /// </remarks>
     public static WellKnownDocument? BuildAssetLinks(IReadOnlyList<AndroidAppEntry> apps)
     {
@@ -152,7 +161,7 @@ public static class WellKnownBuilder
                 RelationExtensions = app.DynamicComponents is { Count: > 0 } dynamicComponents
                     ? new Dictionary<string, AssetLinkRelationExtension>(StringComparer.Ordinal)
                     {
-                        [HandleAllUrlsRelation] = new() { DynamicAppLinkComponents = dynamicComponents },
+                        [HandleAllUrlsRelation] = new() { DynamicAppLinkComponents = ForAndroid(dynamicComponents) },
                     }
                     : null,
             });
@@ -164,6 +173,80 @@ public static class WellKnownBuilder
         }
 
         return Package(JsonSerializer.Serialize(statements, KyberwareJson.WellKnown));
+    }
+
+    /// <summary>
+    /// Generates <see cref="DefaultComponents"/>: the opt-out fragment, then every reserved segment,
+    /// then the QR code route, then the catch-all.
+    /// </summary>
+    private static IReadOnlyList<AasaComponent> BuildDefaultComponents()
+    {
+        var components = new List<AasaComponent>((SlugPolicy.Reserved.Length * 2) + 3)
+        {
+            new() { Fragment = "no_dl", Exclude = true, Comment = "Opt-out fragment: never open the application." },
+        };
+
+        foreach (string segment in SlugPolicy.Reserved)
+        {
+            string path = string.Concat("/", segment);
+
+            components.Add(new AasaComponent
+            {
+                Path = path,
+                Exclude = true,
+                CaseSensitive = false,
+                Comment = ReservedPathComment,
+            });
+
+            components.Add(new AasaComponent
+            {
+                Path = string.Concat(path, "/*"),
+                Exclude = true,
+                CaseSensitive = false,
+                Comment = ReservedPathComment,
+            });
+        }
+
+        components.Add(new AasaComponent
+        {
+            Path = "/*/qr",
+            Exclude = true,
+            CaseSensitive = false,
+            Comment = "QR code image of a link, not the link itself.",
+        });
+
+        components.Add(new AasaComponent { Path = "/*", Comment = "All other paths." });
+
+        return [.. components];
+    }
+
+    /// <summary>
+    /// Copies components into the form Android 15+ documents for <c>dynamic_app_link_components</c>:
+    /// the <c>"/"</c>, <c>"#"</c>, <c>"?"</c> and <c>exclude</c> keys, in the same order.
+    /// </summary>
+    /// <remarks>
+    /// Android discards the whole rule set when a field is malformed and falls back to the manifest,
+    /// silently. Apple's <c>comment</c>, <c>caseSensitive</c> and <c>percentEncoded</c> are not part of
+    /// Android's format, so they are left out rather than risked.
+    /// </remarks>
+    private static AasaComponent[] ForAndroid(IReadOnlyList<AasaComponent> components)
+    {
+        var android = new AasaComponent[components.Count];
+
+        for (int i = 0; i < components.Count; i++)
+        {
+            AasaComponent component = components[i];
+
+            android[i] = new AasaComponent
+            {
+                Path = component.Path,
+                Fragment = component.Fragment,
+                Query = component.Query,
+                Exclude = component.Exclude,
+            };
+        }
+
+        return android;
     }
 
     /// <summary>

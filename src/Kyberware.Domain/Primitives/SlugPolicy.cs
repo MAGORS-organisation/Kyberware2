@@ -44,6 +44,8 @@ public static class SlugPolicy
     /// accepted here and routed there is a short link that answers with the admin console instead of
     /// redirecting. It also holds <c>scalar</c> and <c>openapi</c>, which the shipped proxies leave
     /// unrouted, so that an operator who publishes the API reference cannot shadow existing links.
+    /// <see cref="WellKnownBuilder.DefaultComponents"/> is generated from this list, so every
+    /// entry is also excluded from the association files and never opens an installed application.
     /// </remarks>
     public static readonly string[] Reserved =
     [

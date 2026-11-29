@@ -80,7 +80,11 @@ public sealed class WellKnownEndpointTests(KyberwareInfrastructureFixture infras
 
         Assert.Equal(JsonValueKind.Array, details.ValueKind);
         Assert.Equal("TEAM123456.sk.example.app", details[0].GetProperty("appIDs")[0].GetString());
-        Assert.Equal(JsonValueKind.Array, details[0].GetProperty("components").ValueKind);
+
+        JsonElement components = details[0].GetProperty("components");
+
+        Assert.Equal(JsonValueKind.Array, components.ValueKind);
+        AssertExcludesThePlatformsOwnPaths(components);
     }
 
     [RequiresDockerFact]
@@ -169,6 +173,17 @@ public sealed class WellKnownEndpointTests(KyberwareInfrastructureFixture infras
 
         Assert.Equal(2, fingerprints.GetArrayLength());
         Assert.StartsWith("11:22:33", fingerprints[0].GetString(), StringComparison.Ordinal);
+
+        // Android 15+ dynamic rules: the same exclusions as the iOS file, and only the keys Android
+        // documents, because a field it does not accept makes it discard the whole rule set.
+        JsonElement components = statement
+            .GetProperty("relation_extensions")
+            .GetProperty("delegate_permission/common.handle_all_urls")
+            .GetProperty("dynamic_app_link_components");
+
+        AssertExcludesThePlatformsOwnPaths(components);
+        Assert.DoesNotContain("\"comment\"", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"caseSensitive\"", body, StringComparison.Ordinal);
     }
 
     [RequiresDockerFact]
@@ -206,5 +221,39 @@ public sealed class WellKnownEndpointTests(KyberwareInfrastructureFixture infras
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.NotEqual("text/html", response.Content.Headers.ContentType?.MediaType);
+    }
+
+    /// <summary>
+    /// The served rules keep an installed application off every path the edge or the control plane
+    /// serves itself, and send everything else, which is a link, to it.
+    /// </summary>
+    private static void AssertExcludesThePlatformsOwnPaths(JsonElement components)
+    {
+        Assert.Equal(WellKnownBuilder.DefaultComponents.Count, components.GetArrayLength());
+
+        var excluded = new HashSet<string>(StringComparer.Ordinal);
+
+        for (int i = 0; i < components.GetArrayLength() - 1; i++)
+        {
+            Assert.True(components[i].GetProperty("exclude").GetBoolean());
+
+            if (components[i].TryGetProperty("/", out JsonElement path))
+            {
+                excluded.Add(path.GetString()!);
+            }
+        }
+
+        Assert.Contains("/.well-known/*", excluded);
+        Assert.Contains("/v1/*", excluded);
+        Assert.Contains("/admin", excluded);
+        Assert.Contains("/admin/*", excluded);
+        Assert.Contains("/abuse-reports/*", excluded);
+        Assert.Contains("/static/*", excluded);
+        Assert.Contains("/*/qr", excluded);
+
+        JsonElement last = components[components.GetArrayLength() - 1];
+
+        Assert.Equal("/*", last.GetProperty("/").GetString());
+        Assert.False(last.TryGetProperty("exclude", out _));
     }
 }
