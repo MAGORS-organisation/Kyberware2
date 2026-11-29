@@ -429,7 +429,7 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
             BulkRow("before", fixture.DomainId, "db-refused-before"),
             string.Create(
                 CultureInfo.InvariantCulture,
-                $$$"""{"ref": "too-large", "link": {"domain_id": "{{{fixture.DomainId}}}", "slug": "db-refused-big", "target_url": "https://example.com/landing", "og": {"description": "{{{incompressible}}}"}}}"""),
+                $$$$"""{"ref": "too-large", "link": {"domain_id": "{{{{fixture.DomainId}}}}", "slug": "db-refused-big", "target_url": "https://example.com/landing", "og": {"description": "{{{{incompressible}}}}"}}}"""),
             BulkRow("after", fixture.DomainId, "db-refused-after"));
 
         using HttpRequestMessage request = new(HttpMethod.Post, new Uri("/api/v1/links/bulk", UriKind.Relative));
