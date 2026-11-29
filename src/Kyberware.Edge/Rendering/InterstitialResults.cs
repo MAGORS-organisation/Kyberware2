@@ -238,6 +238,20 @@ internal static class InterstitialResults
         new GonePageResult(language, domain);
 
     /// <summary>
+    /// The 410 page for a request one of the link's own routing rules refuses: a geo block, a time
+    /// window or a kill switch.
+    /// </summary>
+    /// <param name="client">The classified client, supplying the language. May be <see langword="null"/>.</param>
+    /// <param name="domain">The link domain's runtime configuration, when the host is known.</param>
+    /// <returns>A 410 HTML response with neutral copy that redirects nowhere.</returns>
+    /// <remarks>
+    /// It takes no link and no decision, so it cannot name the destination the rule withholds, and it
+    /// is not the quarantine page: a blocking rule is the owner's choice, not an abuse finding.
+    /// </remarks>
+    internal static IResult Blocked(ClientContext? client, DomainRuntimeConfig? domain = null) =>
+        new BlockedPageResult(client?.Language, domain);
+
+    /// <summary>
     /// The 404 page. The same page, byte for byte, for every reason a slug does not resolve.
     /// </summary>
     /// <param name="client">The classified client, supplying the language. May be <see langword="null"/>.</param>

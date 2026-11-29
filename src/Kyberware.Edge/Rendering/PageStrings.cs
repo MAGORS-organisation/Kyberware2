@@ -124,6 +124,18 @@ internal sealed record PageStrings
     /// <summary>Legal basis of the notice and action mechanism.</summary>
     internal required string GoneLegalNote { get; init; }
 
+    /// <summary>Title of the page a blocking routing rule answers with.</summary>
+    internal required string BlockedDocumentTitle { get; init; }
+
+    /// <summary>Heading of the page a blocking routing rule answers with.</summary>
+    internal required string BlockedHeading { get; init; }
+
+    /// <summary>What a blocking rule means for this request, without naming the rule.</summary>
+    internal required string BlockedBody { get; init; }
+
+    /// <summary>What the visitor can do about it.</summary>
+    internal required string BlockedHint { get; init; }
+
     /// <summary>Title of the 429 document.</summary>
     internal required string TooManyDocumentTitle { get; init; }
 
@@ -188,6 +200,10 @@ internal sealed record PageStrings
         GoneAppealEmailLabel = "Write to the abuse contact",
         GoneAppealUnconfigured = "Ask the operator of this instance to review the decision.",
         GoneLegalNote = "Notice and action mechanism under Article 16 of the Digital Services Act.",
+        BlockedDocumentTitle = "Link not available",
+        BlockedHeading = "This link is not available here",
+        BlockedBody = "The owner of this link has limited where or when it can be opened, and this request is outside those limits. The destination is not served, and this page deliberately does not redirect anywhere.",
+        BlockedHint = "If someone sent you this link, ask them whether it is meant to work for you.",
         TooManyDocumentTitle = "Too many requests",
         TooManyHeading = "Too many requests",
         TooManyBody = "This address received too many requests from your network in a short time and is being rate limited. There is nothing wrong with the link itself.",
@@ -236,6 +252,10 @@ internal sealed record PageStrings
         GoneAppealEmailLabel = "Napísať na kontakt pre zneužitie",
         GoneAppealUnconfigured = "O preskúmanie rozhodnutia požiadajte prevádzkovateľa tejto inštancie.",
         GoneLegalNote = "Mechanizmus nahlasovania a nápravy podľa článku 16 nariadenia o digitálnych službách.",
+        BlockedDocumentTitle = "Odkaz nie je dostupný",
+        BlockedHeading = "Tento odkaz tu nie je dostupný",
+        BlockedBody = "Vlastník tohto odkazu obmedzil, kde alebo kedy sa dá otvoriť, a táto požiadavka tieto obmedzenia nespĺňa. Cieľ sa neservíruje a táto stránka zámerne nikam nepresmeruje.",
+        BlockedHint = "Ak vám odkaz niekto poslal, opýtajte sa ho, či má fungovať aj pre vás.",
         TooManyDocumentTitle = "Priveľa požiadaviek",
         TooManyHeading = "Priveľa požiadaviek",
         TooManyBody = "Táto adresa dostala z vašej siete priveľa požiadaviek za krátky čas a je dočasne obmedzená. So samotným odkazom nie je nič v neporiadku.",
