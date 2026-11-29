@@ -193,9 +193,9 @@ public sealed class RoutingPropertyTests
         Gen.Select(
                 Gen.Enum<Platform>(),
                 Gen.Enum<ClientChannel>(),
-                Gen.OneOfConst<string?>(null, "SK", "CZ", "AT", "US"),
-                Gen.OneOfConst<string?>(null, "sk", "sk-SK", "cs-CZ", "en-GB", "de"),
-                Gen.OneOfConst<string?>(null, "17.0", "18", "18.1", "26.0", "not-a-version"),
+                Gen.OneOf<string?>(null, "SK", "CZ", "AT", "US"),
+                Gen.OneOf<string?>(null, "sk", "sk-SK", "cs-CZ", "en-GB", "de"),
+                Gen.OneOf<string?>(null, "17.0", "18", "18.1", "26.0", "not-a-version"),
                 Gen.Int[0, 23])
             .Select(t => TestClients.Client(
                 t.Item1,
