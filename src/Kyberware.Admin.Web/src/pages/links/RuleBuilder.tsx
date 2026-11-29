@@ -255,7 +255,7 @@ function ConditionEditor({ when, onChange, path, messageFor }: { when: RuleCondi
         </Field>
 
         <VersionEditor label={t('rules.cond.osVersion')} value={when.os_version ?? {}} onChange={(v) => set('os_version', v)} />
-        <VersionEditor label={t('rules.cond.appVersion')} value={when.app_version ?? {}} onChange={(v) => set('app_version', v)} />
+        <VersionEditor label={t('rules.cond.appVersion')} hint={t('rules.cond.appVersionHint')} value={when.app_version ?? {}} onChange={(v) => set('app_version', v)} />
 
         <fieldset className={[styles.inner, styles.span2].join(' ')}>
           <legend>{t('rules.cond.timeWindow')}</legend>
@@ -346,11 +346,12 @@ function ConditionEditor({ when, onChange, path, messageFor }: { when: RuleCondi
   );
 }
 
-function VersionEditor({ label, value, onChange }: { label: string; value: VersionPredicate; onChange: (next: VersionPredicate | undefined) => void }) {
+function VersionEditor({ label, hint, value, onChange }: { label: string; hint?: string; value: VersionPredicate; onChange: (next: VersionPredicate | undefined) => void }) {
   const { t } = useI18n();
   return (
     <fieldset className={styles.inner}>
       <legend>{label}</legend>
+      {hint && <p className="small muted">{hint}</p>}
       <div className={styles.versionGrid}>
         {VERSION_OPS.map((op) => (
           <Field key={op} label={t(`rules.cond.version.${op}`)}>

@@ -270,7 +270,7 @@ public sealed class ClientClassifier : IClientClassifier
             UaFamily = Blank(parsed.UA.Family),
             OsFamily = Blank(parsed.OS.Family),
             OsVersion = ReadOsVersion(parsed.OS),
-            AppVersion = WebViewCatalog.ReadSdkVersion(userAgent),
+            AppVersion = WebViewCatalog.ReadAppVersion(userAgent),
             CrawlerName = parsed.Device.IsSpider ? "unknown" : null,
         };
     }
@@ -538,7 +538,10 @@ public sealed record UserAgentFacts
     /// <summary>Normalized operating system version.</summary>
     public string? OsVersion { get; init; }
 
-    /// <summary>Application version, when a Kyberware SDK identified itself in the user agent.</summary>
+    /// <summary>
+    /// Application version, when the application reported it in the user agent as
+    /// <c>KyberwareSdk/&lt;version&gt;</c>. A browser never does.
+    /// </summary>
     public string? AppVersion { get; init; }
 
     /// <summary>Canonical crawler name the user agent claims to be, if any.</summary>

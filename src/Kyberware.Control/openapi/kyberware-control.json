@@ -4839,7 +4839,7 @@
               "null",
               "string"
             ],
-            "description": "Minimum application version that understands the deep link format."
+            "description": "Minimum application version that understands the deep link format. It is stored and exported\r\nfor reference only: no routing decision and no SDK answer reads it. To route by application\r\nversion, use an `app_version` condition in the link's routing rules."
           },
           "app_clip_bundle_id": {
             "type": [
@@ -6732,7 +6732,7 @@
                 "type": "null"
               },
               {
-                "description": "Constraint on the host application version reported by the SDK.",
+                "description": "Constraint on the host application version. Only the application knows it, so this matches\r\nonly a request the application made: a direct open the SDK resolves through\r\n`POST /v1/resolve-link`, or a request to the link whose user agent carries the version\r\nas `KyberwareSdk/3.2.0`. A click in a browser or an in-app browser has no application\r\nversion, so it never matches and falls through to the next rule.",
                 "$ref": "#/components/schemas/VersionPredicate"
               }
             ]
@@ -7290,7 +7290,7 @@
               "null",
               "string"
             ],
-            "description": "Minimum application version that understands the deep link format."
+            "description": "Minimum application version that understands the deep link format. It is stored and exported\r\nfor reference only: no routing decision and no SDK answer reads it. To route by application\r\nversion, use an `app_version` condition in the link's routing rules."
           },
           "app_clip_bundle_id": {
             "type": [
