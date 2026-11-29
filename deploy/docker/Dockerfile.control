@@ -27,7 +27,7 @@
 # src/Kyberware.Persistence` from a checkout, with the same environment variable.
 #
 # InvariantGlobalization=true (Directory.Build.props): no ICU needed in any runtime image.
-# CI=true is deliberately not set (RestoreLockedMode vs. RID-specific restore; see Dockerfile.edge).
+# The NuGet restore runs in locked mode and without a runtime identifier; see Dockerfile.edge.
 # =============================================================================
 
 ARG SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0
@@ -51,7 +51,6 @@ RUN npm run build
 
 # ---- build ---------------------------------------------------------------------------------------
 FROM --platform=$BUILDPLATFORM ${SDK_IMAGE} AS build
-ARG TARGETARCH
 ARG BUILD_CONFIGURATION=Release
 # Packages are restored INTO the image (NUGET_PACKAGES under /src), not into a BuildKit cache
 # mount. A cache mount is empty on every fresh runner while the restore layer may be a layer-cache
@@ -73,9 +72,11 @@ COPY src/Kyberware.Persistence.Fast/Kyberware.Persistence.Fast.csproj src/Kyberw
 COPY src/Kyberware.Analytics.ClickHouse/Kyberware.Analytics.ClickHouse.csproj src/Kyberware.Analytics.ClickHouse/packages.lock.json src/Kyberware.Analytics.ClickHouse/
 COPY src/Kyberware.Analytics.Postgres/Kyberware.Analytics.Postgres.csproj src/Kyberware.Analytics.Postgres/packages.lock.json src/Kyberware.Analytics.Postgres/
 COPY src/Kyberware.Control/Kyberware.Control.csproj src/Kyberware.Control/packages.lock.json src/Kyberware.Control/
-RUN dotnet restore src/Kyberware.Control/Kyberware.Control.csproj -a "$TARGETARCH" \
+RUN dotnet restore src/Kyberware.Control/Kyberware.Control.csproj --locked-mode \
  && dotnet tool restore
 
+# Declared after the restore, whose layer is the same for every platform (see Dockerfile.edge).
+ARG TARGETARCH
 COPY src/ src/
 # The release passes the tag (1.0.0-rc.1) so the binaries report the version the image is labelled
 # with. A source build passes nothing and keeps VersionPrefix from Directory.Build.props. Declared
