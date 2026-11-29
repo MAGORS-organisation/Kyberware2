@@ -19,9 +19,9 @@ namespace Kyberware.ContractTests.Webhooks;
 /// The sample is produced through <see cref="WebhookEventTypes.Render"/> — the same call the outbox
 /// makes — rather than hand written, so the envelope's member names, its casing, the timestamp format
 /// and the identifier format are the product's own output and not a transcription of it. The
-/// <c>data</c> maps are transcribed from the emitters (LinkQuarantineService, ResolveInstall,
-/// RecordEvents, DomainVerificationWorker, SendTestWebhook) and are the part a reviewer should check
-/// when an emitter changes.
+/// <c>data</c> maps are transcribed from the emitters (LinkWriteService, LinkQuarantineService,
+/// ResolveInstall, RecordEvents, DomainVerificationWorker, SendTestWebhook) and are the part a
+/// reviewer should check when an emitter changes.
 /// </para>
 /// </remarks>
 public sealed class WebhookPayloadContractTests
@@ -46,15 +46,21 @@ public sealed class WebhookPayloadContractTests
             ["link_id"] = "7286414500000000001",
         });
 
-        // Declared in WebhookEventTypes.All and therefore subscribable.
+        // LinkWriteService.Announce.
         data.Add(WebhookEventTypes.LinkCreated, new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["link_id"] = "7286414500000000001",
+            ["domain_id"] = "5d7c9e2b-4f16-4a8e-9c2d-8f4c1f0a77b1",
+            ["slug"] = "summer-sale",
+            ["version"] = "1",
         });
 
         data.Add(WebhookEventTypes.LinkUpdated, new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["link_id"] = "7286414500000000001",
+            ["domain_id"] = "5d7c9e2b-4f16-4a8e-9c2d-8f4c1f0a77b1",
+            ["slug"] = "summer-sale",
+            ["version"] = "2",
         });
 
         // LinkQuarantineService.AnnounceAsync.
