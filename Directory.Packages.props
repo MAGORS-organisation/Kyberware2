@@ -61,7 +61,7 @@
   <ItemGroup Label="AspNetCore">
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="11.0.0" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.0" />
-    <PackageVersion Include="Scalar.AspNetCore" Version="2.21.0" />
+    <PackageVersion Include="Scalar.AspNetCore" Version="3.3.0" />
     <!--
       Emits the OpenAPI document to disk during the build so a contract test can diff it
       against the committed copy; a breaking change to the public surface then shows up in a
