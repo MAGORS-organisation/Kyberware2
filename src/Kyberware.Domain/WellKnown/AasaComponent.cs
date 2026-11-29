@@ -1,8 +1,9 @@
 namespace Kyberware.Domain.WellKnown;
 
 /// <summary>
-/// One entry of Apple's modern <c>components</c> array — and, verbatim, one entry of Android's
-/// <c>dynamic_app_link_components</c> array.
+/// One entry of Apple's modern <c>components</c> array — and one entry of Android's
+/// <c>dynamic_app_link_components</c> array, which shares the <c>"/"</c>, <c>"#"</c>, <c>"?"</c> and
+/// <c>exclude</c> keys.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -11,9 +12,11 @@ namespace Kyberware.Domain.WellKnown;
 /// <see cref="JsonPropertyNameAttribute"/> so that no serializer naming policy can rewrite them.
 /// </para>
 /// <para>
-/// Android 15+ reuses exactly this shape. Writing Android's older <c>pathPattern</c> notation into
-/// <c>dynamic_app_link_components</c> instead is a common mistake that fails silently — the file
-/// validates, the links simply never open the application.
+/// Android 15+ reuses this shape but documents only those four keys, so
+/// <see cref="WellKnownBuilder.BuildAssetLinks"/> leaves out <see cref="Comment"/>,
+/// <see cref="CaseSensitive"/> and <see cref="PercentEncoded"/> there. Writing Android's older
+/// <c>pathPattern</c> notation into <c>dynamic_app_link_components</c> instead is a common mistake
+/// that fails silently — the file validates, the links simply never open the application.
 /// </para>
 /// </remarks>
 public sealed record AasaComponent

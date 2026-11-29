@@ -22,6 +22,8 @@ public sealed record AndroidAppEntry
     /// <summary>
     /// Android 15+ dynamic link components. When non-empty they are emitted under
     /// <c>relation_extensions</c>, which lets routing patterns change without shipping a new build.
+    /// The stores pass <see cref="WellKnownBuilder.DefaultComponents"/>, the same rules the
+    /// application gets on iOS.
     /// </summary>
     public IReadOnlyList<AasaComponent> DynamicComponents { get; init; } = [];
 }
