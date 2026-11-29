@@ -127,13 +127,15 @@
   </ItemGroup>
 
   <!-- ====================================================================
-       Local development orchestration — .NET Aspire 13.6
-       The Aspire.AppHost.Sdk MSBuild SDK version is pinned in global.json.
+       Local development orchestration — Aspire 17
+       The AppHost is a plain Microsoft.NET.Sdk project (Aspire 17 made Aspire.AppHost.Sdk
+       obsolete). All Aspire.Hosting packages share one version; move them together.
        ==================================================================== -->
   <ItemGroup Label="Aspire">
-    <PackageVersion Include="Aspire.Hosting.AppHost" Version="13.6.5" />
-    <PackageVersion Include="Aspire.Hosting.PostgreSQL" Version="13.6.5" />
-    <PackageVersion Include="Aspire.Hosting.Redis" Version="13.6.5" />
+    <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.0" />
+    <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.0" />
+    <PackageVersion Include="Aspire.Hosting.PostgreSQL" Version="17.0.0" />
+    <PackageVersion Include="Aspire.Hosting.Redis" Version="17.0.0" />
   </ItemGroup>
 
 </Project>
