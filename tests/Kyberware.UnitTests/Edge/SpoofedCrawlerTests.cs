@@ -11,6 +11,7 @@ using Kyberware.Domain.Routing;
 using Kyberware.Edge.Clients;
 using Kyberware.Edge.Configuration;
 using Kyberware.Edge.RateLimiting;
+using Kyberware.Edge.Rendering;
 using Kyberware.Edge.Resolution;
 using Kyberware.Edge.Telemetry;
 using Kyberware.Persistence.Fast.Configuration;
@@ -100,6 +101,8 @@ public sealed class SpoofedCrawlerTests : IAsyncLifetime
             new EdgeCacheOptions(),
             Options.Create(new EdgeOptions()),
             Options.Create(new EdgePrivacyOptions { IpStorage = IpStorageModes.Full }),
+            Options.Create(new InterstitialOptions()),
+            Options.Create(new EdgeClaimCodeOptions()),
             clock,
             NullLogger<LinkResolver>.Instance);
 

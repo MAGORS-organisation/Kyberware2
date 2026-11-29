@@ -36,35 +36,59 @@ public sealed class RecordingClickSink : IClickEventSink
 }
 
 /// <summary>
-/// A claim code writer that keeps what the interstitial persisted, and can be told to fail.
+/// A claim code writer that keeps what the interstitial persisted, and can be told to fail or to report
+/// that a code is already live for another click.
 /// </summary>
 public sealed class RecordingClaimCodeWriter : IClaimCodeWriter
 {
     private readonly ConcurrentQueue<Kyberware.Domain.Entities.ClaimCodeRecord> _records = new();
+    private readonly ConcurrentQueue<Kyberware.Domain.Entities.ClaimCodeRecord> _refused = new();
+    private int _collisions;
 
     /// <summary>Every record written since the last <see cref="Clear"/>.</summary>
     public IReadOnlyCollection<Kyberware.Domain.Entities.ClaimCodeRecord> Records => _records;
 
+    /// <summary>Every record refused as a collision since the last <see cref="Clear"/>.</summary>
+    public IReadOnlyCollection<Kyberware.Domain.Entities.ClaimCodeRecord> Refused => _refused;
+
     /// <summary>When set, every write throws, as a database outage would.</summary>
     public bool Fail { get; set; }
 
+    /// <summary>
+    /// How many of the next writes find the code already live for another click and store nothing.
+    /// </summary>
+    public int Collisions
+    {
+        get => Volatile.Read(ref _collisions);
+        set => Volatile.Write(ref _collisions, value);
+    }
+
     /// <inheritdoc />
-    public ValueTask WriteAsync(Kyberware.Domain.Entities.ClaimCodeRecord record, CancellationToken cancellationToken)
+    public ValueTask<bool> TryWriteAsync(Kyberware.Domain.Entities.ClaimCodeRecord record, CancellationToken cancellationToken)
     {
         if (Fail)
         {
             throw new InvalidOperationException("Simulated claim code store outage.");
         }
 
+        if (Interlocked.Decrement(ref _collisions) >= 0)
+        {
+            _refused.Enqueue(record);
+            return ValueTask.FromResult(false);
+        }
+
+        _ = Interlocked.Exchange(ref _collisions, 0);
         _records.Enqueue(record);
-        return ValueTask.CompletedTask;
+        return ValueTask.FromResult(true);
     }
 
     /// <summary>Forgets every recorded write and stops failing.</summary>
     public void Clear()
     {
         _records.Clear();
+        _refused.Clear();
         Fail = false;
+        Collisions = 0;
     }
 }
 

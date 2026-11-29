@@ -31,7 +31,7 @@ public sealed class InterstitialOptions
 
     /// <summary>
     /// Delay before the page navigates to the fallback on its own, in milliseconds. Zero disables the
-    /// automatic navigation entirely.
+    /// automatic navigation entirely. A page that shows a claim code never navigates on its own.
     /// </summary>
     /// <remarks>
     /// This is a progressive enhancement and never the only path: the page always carries a real anchor
@@ -80,6 +80,10 @@ public sealed class InterstitialOptions
     /// Whether the interstitial may show a claim code when the resolve pipeline issued one.
     /// The code is only rendered when one is actually present.
     /// </summary>
+    /// <remarks>
+    /// When false the resolve pipeline issues no code at all, because a stored code that nobody was shown
+    /// can only be guessed. Issuing is also governed by <c>Kyberware:Edge:ClaimCode</c>.
+    /// </remarks>
     public bool ShowClaimCode { get; set; } = true;
 
     /// <summary>

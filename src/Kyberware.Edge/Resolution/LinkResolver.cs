@@ -58,6 +58,17 @@ public sealed class LinkResolver
     private const string ConsentHostClaim = "host";
     private const string ConsentSlugClaim = "slug";
     private const int MaxConsentFormContentLength = 8192;
+
+    /// <summary>
+    /// How many claim codes one interstitial may draw before it is served without one.
+    /// </summary>
+    /// <remarks>
+    /// Each draw is a round trip on the resolve path, so the bound is small. It does not have to be large:
+    /// even with ten million live codes in one tenant a draw collides about three times in a hundred, and
+    /// three in a row about three times in a hundred thousand.
+    /// </remarks>
+    private const int MaxClaimCodeDraws = 3;
+
     private static readonly TimeSpan ConsentTokenLifetime = TimeSpan.FromMinutes(10);
 
     private readonly HybridCache _cache;
@@ -74,6 +85,8 @@ public sealed class LinkResolver
     private readonly EdgeCacheOptions _cacheOptions;
     private readonly EdgeOptions _options;
     private readonly EdgePrivacyOptions _privacy;
+    private readonly InterstitialOptions _interstitial;
+    private readonly EdgeClaimCodeOptions _claimCodeOptions;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<LinkResolver> _logger;
     private readonly ClaimCodeGenerator? _claimCodes;
@@ -95,6 +108,8 @@ public sealed class LinkResolver
     /// <param name="cacheOptions">Cache expiry policy.</param>
     /// <param name="options">Edge options; supply the preview switch.</param>
     /// <param name="privacy">Deployment-wide ceiling on what may be derived from an address.</param>
+    /// <param name="interstitial">Page options; supply whether a claim code would be shown at all.</param>
+    /// <param name="claimCodeOptions">Whether the interstitial issues claim codes, and for how long they live.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="logger">Logger.</param>
     /// <param name="claimCodes">Generator for deterministic iOS claim codes.</param>
@@ -116,6 +131,8 @@ public sealed class LinkResolver
         EdgeCacheOptions cacheOptions,
         IOptions<EdgeOptions> options,
         IOptions<EdgePrivacyOptions> privacy,
+        IOptions<InterstitialOptions> interstitial,
+        IOptions<EdgeClaimCodeOptions> claimCodeOptions,
         TimeProvider timeProvider,
         ILogger<LinkResolver> logger,
         ClaimCodeGenerator? claimCodes = null,
@@ -136,6 +153,8 @@ public sealed class LinkResolver
         ArgumentNullException.ThrowIfNull(cacheOptions);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(privacy);
+        ArgumentNullException.ThrowIfNull(interstitial);
+        ArgumentNullException.ThrowIfNull(claimCodeOptions);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(logger);
 
@@ -153,6 +172,8 @@ public sealed class LinkResolver
         _cacheOptions = cacheOptions;
         _options = options.Value;
         _privacy = privacy.Value;
+        _interstitial = interstitial.Value;
+        _claimCodeOptions = claimCodeOptions.Value;
         _timeProvider = timeProvider;
         _logger = logger;
         _claimCodes = claimCodes;
@@ -786,38 +807,20 @@ public sealed class LinkResolver
         // which the control plane allows only under the `full` consent mode (with the user's consent
         // recorded by the app at redemption time). Under `aggregate_only` and `off` the code could never
         // be redeemed, so issuing one would show the user a promise the product cannot keep — and under
-        // `off` it would also store a click identifier the mode says is never stored.
+        // `off` it would also store a click identifier the mode says is never stored. Nor is a code issued
+        // that the page will not show: switched off for the deployment, hidden by the page options, or
+        // on a deployment whose interstitial degrades to a 302.
         string? claimCode = null;
         if (!probe
             && client.Platform == Platform.Ios
             && storeBound
             && consent.EffectiveMode == ConsentMode.Full
+            && _claimCodeOptions.Enabled
+            && _interstitial is { Enabled: true, ShowClaimCode: true }
             && _claimCodes is not null
             && _claimCodeWriter is not null)
         {
-            ClaimCodeCredential credential = _claimCodes.Create();
-            DateTimeOffset now = _timeProvider.GetUtcNow();
-            var record = new ClaimCodeRecord
-            {
-                Id = Guid.CreateVersion7(),
-                TenantId = link.TenantId,
-                CodeHash = credential.Hash,
-                ClickId = string.IsNullOrEmpty(clickId) ? null : clickId,
-                LinkId = link.Id,
-                ExpiresAt = now.AddHours(1),
-                CreatedAt = now,
-            };
-            try
-            {
-                await _claimCodeWriter.WriteAsync(record, cancellationToken);
-
-                // Shown only once it is stored: a code the app cannot redeem is worse than none.
-                claimCode = credential.Code;
-            }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                _logger.LogWarning(ex, "Failed to persist claim code for click {ClickId}; the page is served without one", clickId);
-            }
+            claimCode = await IssueClaimCodeAsync(_claimCodes, _claimCodeWriter, link, clickId, cancellationToken);
         }
 
         // Deferred consent paradox fix: when a tenant/domain allows full attribution consent, the store
@@ -854,10 +857,66 @@ public sealed class LinkResolver
                 RoutingUrlBuilder.BuildDeeplinkUrl(decision, link, CustomScheme(link, client), clickId, consent),
                 await LoadDomainAsync(host, cancellationToken),
                 claimCode,
-                consentToken),
+                consentToken,
+                _claimCodeOptions.TtlMinutes),
             ResolveOutcomes.Interstitial,
             DecisionNames.Interstitial,
             Reason: null);
+    }
+
+    /// <summary>
+    /// Draws a claim code for this click and stores it, drawing again when the tenant already holds the
+    /// code live for another click.
+    /// </summary>
+    /// <returns>
+    /// The stored code, or <see langword="null"/> when none could be stored, in which case the page is
+    /// served without one.
+    /// </returns>
+    /// <remarks>
+    /// A code is shown only once its row is stored for this click: a code the app cannot redeem is worse
+    /// than none, and one whose row belongs to another click would attribute this install to that click.
+    /// </remarks>
+    private async ValueTask<string?> IssueClaimCodeAsync(
+        ClaimCodeGenerator generator,
+        IClaimCodeWriter writer,
+        LinkSnapshot link,
+        string clickId,
+        CancellationToken cancellationToken)
+    {
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+
+        try
+        {
+            for (int draw = 1; draw <= MaxClaimCodeDraws; draw++)
+            {
+                ClaimCodeCredential credential = generator.Create();
+                var record = new ClaimCodeRecord
+                {
+                    Id = Guid.CreateVersion7(),
+                    TenantId = link.TenantId,
+                    CodeHash = credential.Hash,
+                    ClickId = string.IsNullOrEmpty(clickId) ? null : clickId,
+                    LinkId = link.Id,
+                    ExpiresAt = now + _claimCodeOptions.Ttl,
+                    CreatedAt = now,
+                };
+
+                if (await writer.TryWriteAsync(record, cancellationToken))
+                {
+                    return credential.Code;
+                }
+
+                _metrics.RecordClaimCodeCollision(abandoned: draw == MaxClaimCodeDraws);
+            }
+
+            EdgeLog.ClaimCodeCollisionsExhausted(_logger, MaxClaimCodeDraws);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Failed to persist claim code for click {ClickId}; the page is served without one", clickId);
+        }
+
+        return null;
     }
 
     /// <summary>

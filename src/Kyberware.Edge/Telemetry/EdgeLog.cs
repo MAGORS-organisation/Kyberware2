@@ -157,4 +157,13 @@ public static partial class EdgeLog
         Level = LogLevel.Error,
         Message = "The {Document} document for host {Host} could not be built; answering 503 rather than 500 or 404.")]
     public static partial void WellKnownUnavailable(ILogger logger, string document, string host, Exception exception);
+
+    /// <summary>Logs that every claim code drawn for one interstitial was already live in the tenant.</summary>
+    /// <param name="logger">The logger.</param>
+    /// <param name="attempts">How many codes were drawn.</param>
+    [LoggerMessage(
+        EventId = 1040,
+        Level = LogLevel.Warning,
+        Message = "All {Attempts} claim codes drawn for an interstitial were already live for other clicks; the page is served without one.")]
+    public static partial void ClaimCodeCollisionsExhausted(ILogger logger, int attempts);
 }
