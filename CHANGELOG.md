@@ -5,6 +5,19 @@ All notable changes to Kyberware are listed here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Release candidates (`-rc.N`) may still
 change the API and the configuration.
 
+## [Unreleased]
+
+### Changed
+
+- **Final releases of the PostgreSQL stack.** Kyberware now builds on
+  Npgsql.EntityFrameworkCore.PostgreSQL 11.0.0 (was 11.0.0-rc.3), the Npgsql driver 11.0.0
+  (was 10.0.3) and Entity Framework Core 11.0.0 (was 11.0.0-rc.3). No dependency is a pre-release
+  any more.
+  - The database schema is unchanged, so no new migration runs.
+  - Npgsql 11 no longer supports multiplexing. A connection string that still sets `Multiplexing` or
+    `Write Coalescing Buffer Threshold Bytes`, even to `false`, is now rejected. Remove both keywords
+    from `ConnectionStrings:Postgres` and `ConnectionStrings:PostgresRead` if you added them.
+
 ## [1.0.0-rc.1] - 2026-11-29
 
 The first public release candidate.
@@ -52,4 +65,5 @@ The first public release candidate.
   - A backend that relays SDK calls from one address shares one budget across all its users. Such a
     setup has to raise or switch off these limits.
 
+[Unreleased]: https://github.com/MAGORS-organisation/Kyberware/compare/v1.0.0-rc.1...HEAD
 [1.0.0-rc.1]: https://github.com/MAGORS-organisation/Kyberware/releases/tag/v1.0.0-rc.1
