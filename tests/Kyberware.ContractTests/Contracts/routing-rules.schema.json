@@ -45,7 +45,10 @@
           "items": { "type": "string", "enum": ["ios", "android", "desktop", "other", "unknown"] }
         },
         "os_version": { "$ref": "#/$defs/versionPredicate" },
-        "app_version": { "$ref": "#/$defs/versionPredicate" },
+        "app_version": {
+          "$ref": "#/$defs/versionPredicate",
+          "description": "Host application version. Only the application knows it, so this matches only a request the application made: a direct open the SDK resolves through POST /v1/resolve-link, or a request to the link whose User-Agent carries KyberwareSdk/<app version>. A click in a browser or an in-app browser has no application version, so it never matches and falls through to the next rule."
+        },
         "country": {
           "type": "array",
           "minItems": 1,

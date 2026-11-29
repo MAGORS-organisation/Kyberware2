@@ -246,6 +246,12 @@ The operator is the data controller; check these settings against your own legal
 - **GeoIP:** country-based rules and breakdowns need a MaxMind GeoLite2 or GeoIP2 database that you
   provide (`KYBERWARE_GEOIP_PATH`). Without one, countries are unknown and geographic rules fall
   through to the default rule.
+- **App version rules:** a routing rule's `app_version` condition matches only a request the app
+  itself made: a direct open that the Android or iOS SDK resolves (`POST /v1/resolve-link`), or a
+  request to the link whose `User-Agent` carries `KyberwareSdk/<app version>`, for example from a
+  webview the app controls. A click in a browser or an in-app browser carries no app version, so such
+  a rule never matches it and the click falls through to the next rule. The `min_app_version` of a
+  registered app is stored and exported, but nothing acts on it.
 - **Topology:** one region and one PostgreSQL primary. Both services scale horizontally. Replicas
   share their rate limits through Valkey; without it each replica counts on its own. Background jobs
   elect one leader through PostgreSQL.

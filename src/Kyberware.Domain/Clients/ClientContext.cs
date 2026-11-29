@@ -29,7 +29,11 @@ public sealed record ClientContext
     /// <summary>Operating system version, normalised through <c>VersionComparer.TryNormalize</c>.</summary>
     public string? OsVersion { get; init; }
 
-    /// <summary>Application version reported by the SDK, normalised the same way.</summary>
+    /// <summary>
+    /// Application version, known only when the application itself made the request: the SDK sends
+    /// it with a direct open, and at the edge an application reports it in the user agent as
+    /// <c>KyberwareSdk/&lt;version&gt;</c>. It is <see langword="null"/> for a browser click.
+    /// </summary>
     public string? AppVersion { get; init; }
 
     /// <summary>ISO-3166-1 alpha-2 country code in upper case.</summary>

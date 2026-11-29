@@ -278,7 +278,7 @@ function ConditionEditor({ when, onChange, path, messageFor }: { when: RuleCondi
         </Field>
 
         <VersionEditor label={t('rules.cond.osVersion')} value={when.os_version ?? {}} onChange={(v) => set('os_version', v)} path={`${path}.os_version`} messageFor={messageFor} />
-        <VersionEditor label={t('rules.cond.appVersion')} value={when.app_version ?? {}} onChange={(v) => set('app_version', v)} path={`${path}.app_version`} messageFor={messageFor} />
+        <VersionEditor label={t('rules.cond.appVersion')} hint={t('rules.cond.appVersionHint')} value={when.app_version ?? {}} onChange={(v) => set('app_version', v)} path={`${path}.app_version`} messageFor={messageFor} />
 
         <fieldset className={[styles.inner, styles.span2].join(' ')}>
           <legend>{t('rules.cond.timeWindow')}</legend>
@@ -371,12 +371,14 @@ function ConditionEditor({ when, onChange, path, messageFor }: { when: RuleCondi
 
 function VersionEditor({
   label,
+  hint,
   value,
   onChange,
   path,
   messageFor,
 }: {
   label: string;
+  hint?: string;
   value: VersionPredicate;
   onChange: (next: VersionPredicate | undefined) => void;
   path: string;
@@ -387,6 +389,7 @@ function VersionEditor({
   return (
     <fieldset className={styles.inner}>
       <legend>{label}</legend>
+      {hint && <p className="small muted">{hint}</p>}
       {rangeError && (
         <p className="error small" role="alert">
           {rangeError}

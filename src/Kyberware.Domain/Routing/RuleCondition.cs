@@ -30,7 +30,13 @@ public sealed record RuleCondition
     /// <summary>Constraint on the operating system version reported by the client.</summary>
     public VersionPredicate? OsVersion { get; init; }
 
-    /// <summary>Constraint on the host application version reported by the SDK.</summary>
+    /// <summary>
+    /// Constraint on the host application version. Only the application knows it, so this matches
+    /// only a request the application made: a direct open the SDK resolves through
+    /// <c>POST /v1/resolve-link</c>, or a request to the link whose user agent carries the version
+    /// as <c>KyberwareSdk/3.2.0</c>. A click in a browser or an in-app browser has no application
+    /// version, so it never matches and falls through to the next rule.
+    /// </summary>
     public VersionPredicate? AppVersion { get; init; }
 
     /// <summary>Countries the rule applies to, as ISO-3166-1 alpha-2 codes in upper case, for example <c>"SK"</c>.</summary>

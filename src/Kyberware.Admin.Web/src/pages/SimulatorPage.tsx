@@ -206,7 +206,7 @@ export default function SimulatorPage() {
                   </select>
                 )}
               </Field>
-              <Field label={t('simulator.field.appVersion')}>{(p) => <input {...p} className="input mono" value={form.app_version} onChange={(e) => setForm({ ...form, app_version: e.target.value })} placeholder="3.2.0" />}</Field>
+              <Field label={t('simulator.field.appVersion')} hint={t('simulator.field.appVersionHint')}>{(p) => <input {...p} className="input mono" value={form.app_version} onChange={(e) => setForm({ ...form, app_version: e.target.value })} placeholder="3.2.0" />}</Field>
               <Field label={t('simulator.field.region')} optionalText={t('label.optional')}>
                 {(p) => <input {...p} className="input mono" value={form.region} onChange={(e) => setForm({ ...form, region: e.target.value })} />}
               </Field>
