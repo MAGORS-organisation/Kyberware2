@@ -6,8 +6,15 @@
 # per ecosystem so a week's worth of bumps is one reviewable PR; majors stay individual.
 #
 # NuGet uses Central Package Management (Directory.Packages.props) with per-project
-# packages.lock.json — Dependabot updates both. GitHub Actions are pinned to commit SHAs with a
-# version comment; Dependabot keeps the SHA and the comment in step.
+# packages.lock.json — Dependabot updates both. Restore is not locked inside the updater
+# (Directory.Build.props skips RestoreLockedMode when DEPENDABOT=true), so it can rewrite the lock
+# files; CI's `dotnet restore --locked-mode` then checks every lock file in the pull request.
+# Dependabot rewrites the lock files of the projects that reference a package directly, but not of
+# projects that get it through a ProjectReference (dependabot-core #13950). If CI fails with NU1004,
+# check out the PR branch, run a plain `dotnet restore Kyberware.sln` with CI, GITHUB_ACTIONS and
+# TF_BUILD unset, and push the changed packages.lock.json files.
+# GitHub Actions are pinned to commit SHAs with a version comment; Dependabot keeps the SHA and the
+# comment in step.
 # =============================================================================
 version: 2
 
