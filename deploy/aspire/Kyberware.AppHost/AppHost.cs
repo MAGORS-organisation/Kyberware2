@@ -1,4 +1,5 @@
 using Aspire.Hosting.ApplicationModel;
+using Aspire.Hosting.Dotnet;
 
 // .NET Aspire app host for local development. One command brings up the
 // backing services, both processes and the dashboard:
@@ -56,8 +57,10 @@ if (string.IsNullOrWhiteSpace(ownerKey))
     }
 }
 
-IResourceBuilder<ProjectResource> control = builder
-    .AddProject<Projects.Kyberware_Control>("kyberware-control")
+// The services are registered by project path (relative to this directory) rather than through
+// generated Projects.* types, which Aspire 17 made obsolete together with Aspire.AppHost.Sdk.
+IResourceBuilder<DotnetProjectResource> control = builder
+    .AddDotnetProject("kyberware-control", "../../../src/Kyberware.Control/Kyberware.Control.csproj")
     .WithReference(database, connectionName: "Postgres")
     .WithReference(valkey, connectionName: "Valkey");
 
@@ -76,7 +79,7 @@ control
 // start and serve from cache when its dependencies are unavailable, and a start-up ordering
 // constraint here would quietly hide a regression in that behaviour.
 builder
-    .AddProject<Projects.Kyberware_Edge>("kyberware-edge")
+    .AddDotnetProject("kyberware-edge", "../../../src/Kyberware.Edge/Kyberware.Edge.csproj")
     .WithReference(database, connectionName: "Postgres")
     .WithReference(valkey, connectionName: "Valkey")
     .WaitFor(database)

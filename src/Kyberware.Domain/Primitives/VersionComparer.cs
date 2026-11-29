@@ -129,6 +129,42 @@ public static class VersionComparer
         return true;
     }
 
+    /// <summary>
+    /// Whether an authored version, such as a bound in a routing rule, means what <see cref="Compare"/>
+    /// will make of it: one or more dot-separated numeric components, optionally followed by a
+    /// pre-release or build suffix that the comparison ignores.
+    /// </summary>
+    /// <param name="version">The version as written, or <see langword="null"/>.</param>
+    /// <returns>
+    /// <see langword="false"/> for a blank value, one longer than 128 characters, and any value with an
+    /// empty or non-numeric component. <see cref="Compare"/> reads such a component as zero, so
+    /// <c>"latest"</c> or <c>"17.x"</c> would silently compare as <c>"0"</c> or <c>"17.0"</c>.
+    /// </returns>
+    internal static bool IsWellFormed(string? version)
+    {
+        if (string.IsNullOrWhiteSpace(version) || version.Length > MaxInputLength)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> core = Core(version);
+
+        if (core.IsEmpty)
+        {
+            return false;
+        }
+
+        foreach (Range component in core.Split('.'))
+        {
+            if (!IsNumeric(core[component]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>Strips surrounding whitespace and the pre-release or build suffix.</summary>
     private static ReadOnlySpan<char> Core(string raw)
     {

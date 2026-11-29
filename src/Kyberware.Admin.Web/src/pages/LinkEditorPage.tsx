@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError, domains, links, type CreateLinkRequest, type LinkResponse, type OgMeta, type RoutingRule, type UpdateLinkRequest } from '../api';
 import { ErrorNotice } from '../components/ErrorNotice';
@@ -7,7 +7,7 @@ import { JsonView } from '../components/JsonView';
 import { PageHeader } from '../components/PageHeader';
 import { useToast } from '../components/ToastContext';
 import { appendUtm, fromLocalInput, parseList, toLocalInput } from '../domain/format';
-import { defaultRule, hasDefaultRule, isDefaultRule, normalizeRules, platformFallbackRules, validateRules } from '../domain/routingRules';
+import { canonicalCondition, defaultRule, hasDefaultRule, isDefaultRule, normalizeRules, platformFallbackRules, validateRules } from '../domain/routingRules';
 import { useAsync } from '../hooks/useAsync';
 import { useI18n } from '../i18n';
 import { RuleBuilder } from './links/RuleBuilder';
@@ -59,7 +59,7 @@ function formFrom(link: LinkResponse): LinkForm {
     description: link.description ?? '',
     target_url: link.target_url,
     deeplink_path: link.deeplink_path ?? '',
-    routing_rules: link.routing_rules.map((r) => ({ ...r, when: r.when ?? null })),
+    routing_rules: link.routing_rules.map((r) => ({ ...r, when: r.when ? canonicalCondition(r.when) : null })),
     og: { type: 'website', twitter_card: 'summary_large_image', ...(link.og ?? {}) },
     utm: Object.entries(link.utm ?? {}).map(([key, value]) => ({ key, value })),
     tags: link.tags.join(', '),
@@ -105,21 +105,15 @@ export default function LinkEditorPage() {
   const [serverError, setServerError] = useState<ApiError | null>(null);
   const [fallbacks, setFallbacks] = useState({ ios: '', android: '' });
 
-  useEffect(() => {
-    if (existing.data && loadedId !== existing.data.id) {
-      setForm(formFrom(existing.data));
-      setLoadedId(existing.data.id);
-    }
-  }, [existing.data, loadedId]);
+  // Seed the form from the loaded link once per link id, during render rather than in an effect.
+  if (existing.data && loadedId !== existing.data.id) {
+    setLoadedId(existing.data.id);
+    setForm(formFrom(existing.data));
+  }
 
-  useEffect(() => {
-    if (isNew && !form.domain_id && domainList.data) {
-      const preferred = domainList.data.items.find((d) => d.is_default) ?? domainList.data.items[0];
-      if (preferred) {
-        setForm((f) => ({ ...f, domain_id: preferred.id }));
-      }
-    }
-  }, [isNew, form.domain_id, domainList.data]);
+  // A new link uses the default domain (or the first one) until the user picks another.
+  const preferredDomain = domainList.data?.items.find((d) => d.is_default) ?? domainList.data?.items[0];
+  const domainId = form.domain_id || (isNew ? (preferredDomain?.id ?? '') : '');
 
   const problems = useMemo(() => validateRules(form.routing_rules), [form.routing_rules]);
   const missingDefault = !hasDefaultRule(form.routing_rules);
@@ -158,7 +152,7 @@ export default function LinkEditorPage() {
   const save = async () => {
     setSubmitted(true);
     setServerError(null);
-    if (problems.length > 0 || !form.target_url.trim() || (isNew && !form.domain_id) || clearedDate('starts_at') || clearedDate('expires_at')) {
+    if (problems.length > 0 || !form.target_url.trim() || (isNew && !domainId) || clearedDate('starts_at') || clearedDate('expires_at')) {
       toast.error(t('editor.fixErrors'));
       return;
     }
@@ -169,7 +163,7 @@ export default function LinkEditorPage() {
       let saved: LinkResponse;
       if (isNew) {
         const body: CreateLinkRequest = {
-          domain_id: form.domain_id,
+          domain_id: domainId,
           slug: form.slug.trim() || null,
           title: form.title.trim() || null,
           description: form.description.trim() || null,
@@ -186,6 +180,10 @@ export default function LinkEditorPage() {
         };
         saved = await links.create(body);
         toast.success(t('links.created'));
+        // The route changes to /links/:id but this page instance stays mounted: show the saved link
+        // at once instead of an empty domain until the reload arrives.
+        setLoadedId(saved.id);
+        setForm(formFrom(saved));
         void navigate(`/links/${saved.id}`, { replace: true });
       } else {
         // PATCH reads null as "unchanged"; an empty string (or an empty og object) is what clears.
@@ -286,7 +284,7 @@ export default function LinkEditorPage() {
           <div className="form-grid">
             <Field label={t('editor.field.domain')} hint={t('editor.field.domainHint')} error={fieldError('domain_id')}>
               {(p) => (
-                <select {...p} className="select" value={form.domain_id} onChange={(e) => patch('domain_id', e.target.value)} disabled={!isNew} required>
+                <select {...p} className="select" value={domainId} onChange={(e) => patch('domain_id', e.target.value)} disabled={!isNew} required>
                   <option value="">—</option>
                   {(domainList.data?.items ?? []).map((d) => (
                     <option key={d.id} value={d.id}>

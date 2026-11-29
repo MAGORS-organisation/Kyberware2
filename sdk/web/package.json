@@ -1,6 +1,6 @@
 {
   "name": "@kyberware/web",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "description": "Web SDK for Kyberware: smart app banner, web fallback, click-context resolve and event reporting. Self-hosted, EU-first, consent-first. No fingerprinting, no clipboard reads, no third-party calls.",
   "license": "MIT",
   "type": "module",
@@ -72,6 +72,6 @@
     "tsup": "^9.0.0",
     "typescript": "^5.7.0",
     "typescript-eslint": "^8.74.0",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   }
 }

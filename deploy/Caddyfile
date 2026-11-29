@@ -9,8 +9,9 @@
 # Routing (single host):
 #   /.well-known/jwks.json                       → kyberware-control  (public signing keys)
 #   /.well-known/*                               → kyberware-edge     (AASA, assetlinks.json)
-#   /api/*  /v1/*  /admin*  /abuse-reports*      → kyberware-control  (API, admin console; API reference disabled in Production by default)
+#   /api/*  /v1/*  /admin*  /abuse-reports*      → kyberware-control  (API, admin console)
 #   everything else, i.e. /{slug}, /{slug}/qr    → kyberware-edge
+# The API reference (/scalar, /openapi) is not routed by default; see the comment above @control.
 #
 # !!! /.well-known RESPONSES MUST NEVER BE REDIRECTED !!!
 # Apple's CDN and Google's verifier refuse an apple-app-site-association / assetlinks.json that
@@ -109,6 +110,11 @@
 		respond 404
 	}
 
+	# The API reference (/scalar, /openapi) is left out on purpose. The control plane serves it in
+	# production only with Kyberware:Control:ExposeApiDocs=true, and the link host does not carry it
+	# by default. To publish it here, set that option and add `/scalar /scalar/* /openapi/*`, or use
+	# the separate control host at the end of this file. Every path here must stay a reserved slug
+	# (src/Kyberware.Domain/Primitives/SlugPolicy.cs).
 	@control path /api/* /v1/* /admin /admin/* /abuse-reports /abuse-reports/*
 	handle @control {
 		import to_control
@@ -151,6 +157,8 @@ http://{$KYBERWARE_DOMAIN} {
 # Many deployments keep the admin console and API off the link domain. Uncomment, set the name,
 # and remove `/admin*` (and optionally `/api/*` for API calls) from @control above if the link
 # host should not expose them at all. /.well-known/jwks.json stays reachable on both hosts.
+# Everything on this host goes to the control plane, so with Kyberware:Control:ExposeApiDocs=true
+# the API reference is at https://admin.example.com/scalar/v1.
 #
 # admin.example.com {
 # 	tls {$KYBERWARE_TLS}

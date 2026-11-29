@@ -4839,7 +4839,7 @@
               "null",
               "string"
             ],
-            "description": "Minimum application version that understands the deep link format."
+            "description": "Minimum application version that understands the deep link format. It is stored and exported\r\nfor reference only: no routing decision and no SDK answer reads it. To route by application\r\nversion, use an `app_version` condition in the link's routing rules."
           },
           "app_clip_bundle_id": {
             "type": [
@@ -6713,7 +6713,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Platforms the rule applies to, as lowercase enum names:\r\n`\"ios\"`, `\"android\"`, `\"desktop\"`, `\"other\"`, `\"unknown\"`."
+            "description": "Platforms the rule applies to, using the canonical names in PlatformNames:\r\n`\"ios\"`, `\"android\"`, `\"desktop\"`, `\"other\"`, `\"unknown\"`."
           },
           "os_version": {
             "oneOf": [
@@ -6732,7 +6732,7 @@
                 "type": "null"
               },
               {
-                "description": "Constraint on the host application version reported by the SDK.",
+                "description": "Constraint on the host application version. Only the application knows it, so this matches\r\nonly a request the application made: a direct open the SDK resolves through\r\n`POST /v1/resolve-link`, or a request to the link whose user agent carries the version\r\nas `KyberwareSdk/3.2.0`. A click in a browser or an in-app browser has no application\r\nversion, so it never matches and falls through to the next rule.",
                 "$ref": "#/components/schemas/VersionPredicate"
               }
             ]
@@ -6755,7 +6755,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Sub-national regions the rule applies to, in the notation produced by the GeoIP provider."
+            "description": "Sub-national regions the rule applies to, in the notation produced by the GeoIP provider: the\r\nsubdivision part of an ISO 3166-2 code, for example `\"BL\"` for SK-BL."
           },
           "language": {
             "type": [
@@ -6765,7 +6765,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Languages the rule applies to, as lowercase primary subtags, for example `\"sk\"`."
+            "description": "Languages the rule applies to, as lowercase primary subtags, for example `\"sk\"`. A longer tag\r\nsuch as `\"sk-SK\"` is accepted and compared on its primary subtag."
           },
           "channel": {
             "type": [
@@ -7290,7 +7290,7 @@
               "null",
               "string"
             ],
-            "description": "Minimum application version that understands the deep link format."
+            "description": "Minimum application version that understands the deep link format. It is stored and exported\r\nfor reference only: no routing decision and no SDK answer reads it. To route by application\r\nversion, use an `app_version` condition in the link's routing rules."
           },
           "app_clip_bundle_id": {
             "type": [

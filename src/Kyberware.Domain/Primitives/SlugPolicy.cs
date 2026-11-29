@@ -39,9 +39,13 @@ public static class SlugPolicy
     /// the reverse proxy sends to the control plane before the edge ever sees them.
     /// </summary>
     /// <remarks>
-    /// The second group has to match the <c>@control</c> matcher in <c>deploy/Caddyfile</c> and
-    /// <c>ingress.controlPaths</c> in the Helm chart. A slug that is accepted here and routed there
-    /// is a short link that answers with the admin console instead of redirecting.
+    /// The second group has to cover every path of the <c>@control</c> matcher in
+    /// <c>deploy/Caddyfile</c> and of <c>ingress.controlPaths</c> in the Helm chart. A slug that is
+    /// accepted here and routed there is a short link that answers with the admin console instead of
+    /// redirecting. It also holds <c>scalar</c> and <c>openapi</c>, which the shipped proxies leave
+    /// unrouted, so that an operator who publishes the API reference cannot shadow existing links.
+    /// <see cref="WellKnownBuilder.DefaultComponents"/> is generated from this list, so every
+    /// entry is also excluded from the association files and never opens an installed application.
     /// </remarks>
     public static readonly string[] Reserved =
     [

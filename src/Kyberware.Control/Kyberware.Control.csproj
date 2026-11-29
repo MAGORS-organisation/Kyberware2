@@ -20,6 +20,18 @@
     <DockerDefaultTargetOS>Linux</DockerDefaultTargetOS>
 
     <!--
+      The platforms of the container image (deploy/docker/Dockerfile.control; keep them equal to
+      the platforms release.yml builds). The image restores this project in locked mode without a
+      runtime identifier. Listing both runtimes gives packages.lock.json and the restore's assets
+      file a linux-x64 and a linux-arm64 section, so the publish for either needs no second
+      restore. Only the application sets this: the referenced libraries stay RID-agnostic, so their
+      build output does not change. Every publish is framework-dependent, so the per-runtime
+      runtime packs are not downloaded; only the apphost packs are.
+    -->
+    <RuntimeIdentifiers>linux-x64;linux-arm64</RuntimeIdentifiers>
+    <EnableRuntimePackDownload>false</EnableRuntimePackDownload>
+
+    <!--
       The OpenAPI document is written to openapi/kyberware-control.json as a convenience copy for
       anyone who wants to read the surface without running the host. It is NOT what guards the
       contract: the contract tests render the document from the running application and diff it

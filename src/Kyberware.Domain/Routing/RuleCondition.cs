@@ -8,9 +8,10 @@ namespace Kyberware.Domain.Routing;
 /// Every property is optional. A property left <see langword="null"/> (or set to an empty array)
 /// means "do not care" and is skipped during evaluation. Within a single property the listed
 /// values are OR-ed; across properties the results are AND-ed. A condition with no property set
-/// at all therefore matches every client — but the canonical way to express the catch-all rule is
+/// at all therefore matches every client. The only way to express the catch-all rule is
 /// <see cref="RoutingRule.When"/> being <see langword="null"/>, which is what
-/// <see cref="RoutingRuleValidator"/> recognises as the mandatory default rule.
+/// <see cref="RoutingRuleValidator"/> recognises as the mandatory default rule; it refuses an empty
+/// condition, because on any other rule it would shadow every rule after it.
 /// </para>
 /// <para>
 /// Comparisons are culture independent: platforms and channels are matched against their canonical
@@ -21,7 +22,7 @@ namespace Kyberware.Domain.Routing;
 public sealed record RuleCondition
 {
     /// <summary>
-    /// Platforms the rule applies to, as lowercase enum names:
+    /// Platforms the rule applies to, using the canonical names in <see cref="PlatformNames"/>:
     /// <c>"ios"</c>, <c>"android"</c>, <c>"desktop"</c>, <c>"other"</c>, <c>"unknown"</c>.
     /// </summary>
     public string[]? Platform { get; init; }
@@ -29,16 +30,28 @@ public sealed record RuleCondition
     /// <summary>Constraint on the operating system version reported by the client.</summary>
     public VersionPredicate? OsVersion { get; init; }
 
-    /// <summary>Constraint on the host application version reported by the SDK.</summary>
+    /// <summary>
+    /// Constraint on the host application version. Only the application knows it, so this matches
+    /// only a request the application made: a direct open the SDK resolves through
+    /// <c>POST /v1/resolve-link</c>, or a request to the link whose user agent carries the version
+    /// as <c>KyberwareSdk/3.2.0</c>. A click in a browser or an in-app browser has no application
+    /// version, so it never matches and falls through to the next rule.
+    /// </summary>
     public VersionPredicate? AppVersion { get; init; }
 
     /// <summary>Countries the rule applies to, as ISO-3166-1 alpha-2 codes in upper case, for example <c>"SK"</c>.</summary>
     public string[]? Country { get; init; }
 
-    /// <summary>Sub-national regions the rule applies to, in the notation produced by the GeoIP provider.</summary>
+    /// <summary>
+    /// Sub-national regions the rule applies to, in the notation produced by the GeoIP provider: the
+    /// subdivision part of an ISO 3166-2 code, for example <c>"BL"</c> for SK-BL.
+    /// </summary>
     public string[]? Region { get; init; }
 
-    /// <summary>Languages the rule applies to, as lowercase primary subtags, for example <c>"sk"</c>.</summary>
+    /// <summary>
+    /// Languages the rule applies to, as lowercase primary subtags, for example <c>"sk"</c>. A longer tag
+    /// such as <c>"sk-SK"</c> is accepted and compared on its primary subtag.
+    /// </summary>
     public string[]? Language { get; init; }
 
     /// <summary>Client channels the rule applies to, using the canonical names in <see cref="ChannelNames"/>.</summary>

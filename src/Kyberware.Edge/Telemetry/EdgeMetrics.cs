@@ -30,6 +30,7 @@ public sealed class EdgeMetrics : IDisposable
     private readonly Histogram<double> _resolveDuration;
     private readonly Counter<long> _resolveTotal;
     private readonly Counter<long> _shadowBanned;
+    private readonly Counter<long> _claimCodeCollisions;
     private readonly DomainVerificationFailureRegistry _domainVerification;
 
     private long _lookups;
@@ -69,6 +70,12 @@ public sealed class EdgeMetrics : IDisposable
             "kyberware.resolve.shadow_banned",
             unit: "{request}",
             description: "Resolve requests answered from the enumeration shadow ban without a database lookup.");
+
+        _claimCodeCollisions = _meter.CreateCounter<long>(
+            "kyberware.claim_code.collisions",
+            unit: "{code}",
+            description: "Claim codes drawn for the interstitial that the tenant already held live for another click, " +
+                         "tagged redrawn or abandoned. Abandoned means the page was served without a code.");
 
         _ = _meter.CreateObservableGauge(
             "kyberware.cache.hit_ratio",
@@ -121,6 +128,14 @@ public sealed class EdgeMetrics : IDisposable
 
     /// <summary>Counts one request answered from the shadow ban list.</summary>
     public void RecordShadowBanned() => _shadowBanned.Add(1);
+
+    /// <summary>Counts one claim code that collided with a live code of the same tenant.</summary>
+    /// <param name="abandoned">
+    /// <see langword="true"/> when it was the last permitted draw, so the page is served without a code;
+    /// <see langword="false"/> when another code is drawn.
+    /// </param>
+    public void RecordClaimCodeCollision(bool abandoned) =>
+        _claimCodeCollisions.Add(1, new KeyValuePair<string, object?>("outcome", abandoned ? "abandoned" : "redrawn"));
 
     /// <summary>Counts one link lookup, whichever level ends up answering it.</summary>
     public void RecordLookup() => Interlocked.Increment(ref _lookups);

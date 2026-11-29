@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { CHANNELS, links, type LinkResponse, type SimulateRequest, type SimulateResponse } from '../api';
 import { ErrorNotice } from '../components/ErrorNotice';
@@ -71,10 +71,13 @@ export default function SimulatorPage() {
   const [error, setError] = useState<unknown>(undefined);
   const [running, setRunning] = useState(false);
 
-  useEffect(() => {
+  // A result belongs to the link it was computed for: clear it during render when the link changes.
+  const [resultFor, setResultFor] = useState(id);
+  if (resultFor !== id) {
+    setResultFor(id);
     setResult(null);
     setError(undefined);
-  }, [id]);
+  }
 
   const run = async () => {
     if (!id) return;
@@ -203,7 +206,7 @@ export default function SimulatorPage() {
                   </select>
                 )}
               </Field>
-              <Field label={t('simulator.field.appVersion')}>{(p) => <input {...p} className="input mono" value={form.app_version} onChange={(e) => setForm({ ...form, app_version: e.target.value })} placeholder="3.2.0" />}</Field>
+              <Field label={t('simulator.field.appVersion')} hint={t('simulator.field.appVersionHint')}>{(p) => <input {...p} className="input mono" value={form.app_version} onChange={(e) => setForm({ ...form, app_version: e.target.value })} placeholder="3.2.0" />}</Field>
               <Field label={t('simulator.field.region')} optionalText={t('label.optional')}>
                 {(p) => <input {...p} className="input mono" value={form.region} onChange={(e) => setForm({ ...form, region: e.target.value })} />}
               </Field>

@@ -11,6 +11,7 @@ using Kyberware.Domain.Routing;
 using Kyberware.Edge.Clients;
 using Kyberware.Edge.Configuration;
 using Kyberware.Edge.RateLimiting;
+using Kyberware.Edge.Rendering;
 using Kyberware.Edge.Resolution;
 using Kyberware.Edge.Telemetry;
 using Kyberware.Persistence.Fast.Configuration;
@@ -100,6 +101,8 @@ public sealed class SpoofedCrawlerTests : IAsyncLifetime
             new EdgeCacheOptions(),
             Options.Create(new EdgeOptions()),
             Options.Create(new EdgePrivacyOptions { IpStorage = IpStorageModes.Full }),
+            Options.Create(new InterstitialOptions()),
+            Options.Create(new EdgeClaimCodeOptions()),
             clock,
             NullLogger<LinkResolver>.Instance);
 
@@ -165,6 +168,146 @@ public sealed class SpoofedCrawlerTests : IAsyncLifetime
         Assert.True(recorded.IsBot);
         Assert.False(recorded.SpoofedBot);
         Assert.Equal(ChannelNames.Crawler, recorded.Channel);
+    }
+
+    /// <summary>
+    /// The social fetchers cannot be confirmed, so the verifier accepts the claim (exactly as
+    /// <see cref="BotVerifier"/> does for every one of them) and anybody can send
+    /// <c>facebookexternalhit</c>. A crawler user agent therefore must not get past a <c>block</c>
+    /// rule: the request gets the block page, the Open Graph document is not rendered, and the
+    /// destination the rule withholds appears nowhere in the response.
+    /// </summary>
+    [Fact]
+    public async Task Resolve_ForgedSocialFetcherOnABlockedLink_GetsTheBlockPageAndNeverTheTarget()
+    {
+        GivenLink("go.example", "abc123", TenantA, KillSwitch);
+        GivenEveryCrawlerClaimIsAccepted();
+
+        RenderedPage page = await ResolveAsync("go.example", "abc123", FacebookUserAgent);
+
+        AssertBlockPageWithoutTheTarget(page);
+
+        ClickEvent recorded = Assert.Single(_sink.Events);
+
+        Assert.True(recorded.IsBot);
+        Assert.Equal(DecisionNames.Blocked, recorded.Decision);
+    }
+
+    /// <summary>
+    /// The block applies to whoever matches it, so a crawler whose request matches a conditional block
+    /// is refused like a browser would be. Language stands in for geography here: the classifier in
+    /// this harness has no GeoIP database, and both are conditions the crawler's own request decides.
+    /// </summary>
+    [Fact]
+    public async Task Resolve_ForgedSocialFetcherMatchingAConditionalBlock_GetsTheBlockPage()
+    {
+        GivenLink("go.example", "abc123", TenantA, BlockSlovak);
+        GivenEveryCrawlerClaimIsAccepted();
+
+        RenderedPage page = await ResolveAsync("go.example", "abc123", FacebookUserAgent, acceptLanguage: "sk-SK");
+
+        AssertBlockPageWithoutTheTarget(page);
+    }
+
+    /// <summary>
+    /// The other side of the same rule set: a crawler the block does not match still gets the Open
+    /// Graph document, whose anchor carries the destination a browser would have been redirected to.
+    /// </summary>
+    [Fact]
+    public async Task Resolve_CrawlerNotMatchedByTheBlock_StillGetsTheOpenGraphDocument()
+    {
+        GivenLink("go.example", "abc123", TenantA, BlockSlovak);
+        GivenEveryCrawlerClaimIsAccepted();
+
+        RenderedPage page = await ResolveAsync("go.example", "abc123", FacebookUserAgent, acceptLanguage: "en-GB");
+
+        Assert.Equal(StatusCodes.Status200OK, page.Status);
+        Assert.Contains("og:title", page.Html, StringComparison.Ordinal);
+        Assert.Contains("https://shop.example/summer", page.Html, StringComparison.Ordinal);
+
+        ClickEvent recorded = Assert.Single(_sink.Events);
+
+        Assert.Equal(DecisionNames.Preview, recorded.Decision);
+    }
+
+    /// <summary>
+    /// A verified search crawler is no exception: a kill switch answers it with the block page, which
+    /// is <c>noindex</c>, so the search engine drops the short URL instead of indexing a destination
+    /// the owner switched off.
+    /// </summary>
+    [Fact]
+    public async Task Resolve_VerifiedSearchCrawlerOnABlockedLink_GetsTheBlockPage()
+    {
+        GivenLink("go.example", "abc123", TenantA, KillSwitch);
+        GivenEveryCrawlerClaimIsAccepted();
+
+        RenderedPage page = await ResolveAsync("go.example", "abc123", GooglebotUserAgent);
+
+        AssertBlockPageWithoutTheTarget(page);
+        Assert.Contains("noindex", page.Html, StringComparison.Ordinal);
+
+        ClickEvent recorded = Assert.Single(_sink.Events);
+
+        Assert.True(recorded.IsBot);
+        Assert.False(recorded.SpoofedBot);
+        Assert.Equal(DecisionNames.Blocked, recorded.Decision);
+    }
+
+    /// <summary>
+    /// A rule-based block is the owner's choice, not an abuse finding, so a browser it refuses is not
+    /// told that the link was removed after an abuse report.
+    /// </summary>
+    [Fact]
+    public async Task Resolve_BrowserOnABlockedLink_GetsNeutralCopyRatherThanTheQuarantinePage()
+    {
+        GivenLink("go.example", "abc123", TenantA, KillSwitch);
+
+        RenderedPage page = await ResolveAsync("go.example", "abc123", BrowserUserAgent);
+
+        AssertBlockPageWithoutTheTarget(page);
+
+        foreach (string quarantineCopy in new[] { "abuse", "appeal", "Digital Services Act", "kyberware-page-gone" })
+        {
+            Assert.DoesNotContain(quarantineCopy, page.Html, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    /// <summary>
+    /// A rule set that matches nothing has no destination for a crawler's document to stand in for,
+    /// so the crawler gets the 404 every other client gets — not a preview whose anchor falls back to
+    /// the link's target.
+    /// </summary>
+    [Fact]
+    public async Task Resolve_CrawlerOnALinkWhoseRulesMatchNothing_IsAnsweredWithTheSame404AsAMiss()
+    {
+        GivenLink(
+            "go.example",
+            "abc123",
+            TenantA,
+            link => link with
+            {
+                RoutingRules =
+                [
+                    new RoutingRule
+                    {
+                        Id = "ios-only",
+                        When = new RuleCondition { Platform = ["ios"] },
+                        Then = new RuleAction { Action = RoutingActionKind.Web, Url = "https://shop.example/summer" },
+                    },
+                ],
+            });
+
+        _links.FindAsync("go.example", "nothing", Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult<LinkSnapshot?>(null));
+
+        GivenEveryCrawlerClaimIsAccepted();
+
+        RenderedPage unmatched = await ResolveAsync("go.example", "abc123", FacebookUserAgent);
+        RenderedPage missing = await ResolveAsync("go.example", "nothing", FacebookUserAgent);
+
+        Assert.Equal(StatusCodes.Status404NotFound, unmatched.Status);
+        Assert.Equal(missing.HtmlWithoutNonces, unmatched.HtmlWithoutNonces);
+        Assert.DoesNotContain("shop.example", unmatched.Html, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -266,6 +409,51 @@ public sealed class SpoofedCrawlerTests : IAsyncLifetime
     private const string BrowserUserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
 
+    private const string FacebookUserAgent =
+        "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)";
+
+    /// <summary>A link switched off by its owner: the only rule blocks every request.</summary>
+    private static LinkSnapshot KillSwitch(LinkSnapshot link) => link with
+    {
+        RoutingRules =
+        [
+            new RoutingRule { Id = "kill-switch", Then = new RuleAction { Action = RoutingActionKind.Block } },
+        ],
+    };
+
+    /// <summary>A link blocked for Slovak visitors and served to everybody else.</summary>
+    private static LinkSnapshot BlockSlovak(LinkSnapshot link) => link with
+    {
+        RoutingRules =
+        [
+            new RoutingRule
+            {
+                Id = "block-sk",
+                When = new RuleCondition { Language = ["sk"] },
+                Then = new RuleAction { Action = RoutingActionKind.Block },
+            },
+            .. link.RoutingRules,
+        ],
+    };
+
+    /// <summary>Accepts every crawler claim, as the verifier does for the social fetchers it cannot confirm.</summary>
+    private void GivenEveryCrawlerClaimIsAccepted() =>
+        _botVerifier.IsGenuineAsync(Arg.Any<string>(), Arg.Any<IPAddress?>(), Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(true));
+
+    /// <summary>
+    /// The block page: 410, no redirect, no Open Graph document, and no trace of the destination the
+    /// rule withholds — neither the link's target nor the rule's own URL.
+    /// </summary>
+    private static void AssertBlockPageWithoutTheTarget(RenderedPage page)
+    {
+        Assert.Equal(StatusCodes.Status410Gone, page.Status);
+        Assert.Empty(page.Headers.Location.ToString());
+        Assert.Contains("kyberware-page-blocked", page.Html, StringComparison.Ordinal);
+        Assert.DoesNotContain("og:title", page.Html, StringComparison.Ordinal);
+        Assert.DoesNotContain("shop.example", page.Html, StringComparison.OrdinalIgnoreCase);
+    }
+
     private void GivenLink(
         string host,
         string slug,
@@ -304,7 +492,12 @@ public sealed class SpoofedCrawlerTests : IAsyncLifetime
             .Returns(ValueTask.FromResult<LinkSnapshot?>(stored));
     }
 
-    private async Task<RenderedPage> ResolveAsync(string host, string slug, string userAgent, bool preview = false)
+    private async Task<RenderedPage> ResolveAsync(
+        string host,
+        string slug,
+        string userAgent,
+        bool preview = false,
+        string? acceptLanguage = null)
     {
         var context = new DefaultHttpContext { RequestServices = _services };
 
@@ -313,6 +506,11 @@ public sealed class SpoofedCrawlerTests : IAsyncLifetime
         context.Request.Path = "/" + slug;
         context.Request.Headers.UserAgent = userAgent;
         context.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.9");
+
+        if (acceptLanguage is not null)
+        {
+            context.Request.Headers.AcceptLanguage = acceptLanguage;
+        }
 
         if (preview)
         {

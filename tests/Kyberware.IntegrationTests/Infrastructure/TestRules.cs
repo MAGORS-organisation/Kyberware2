@@ -53,6 +53,35 @@ public static class TestRules
             },
             DefaultWeb());
 
+    /// <summary>A link its owner switched off: the only rule blocks every request.</summary>
+    /// <returns>The JSON document.</returns>
+    public static string KillSwitch() =>
+        ToJson(new RoutingRule
+        {
+            Id = "kill-switch",
+            When = null,
+            Then = new RuleAction { Action = RoutingActionKind.Block },
+        });
+
+    /// <summary>
+    /// Requests announcing one language are blocked, everything else falls through to the web.
+    /// </summary>
+    /// <param name="language">The primary language subtag the block applies to.</param>
+    /// <returns>The JSON document.</returns>
+    /// <remarks>
+    /// Language stands in for a geo block: the test edge runs without a GeoIP database, and both are
+    /// conditions the request itself decides.
+    /// </remarks>
+    public static string BlockLanguage(string language) =>
+        ToJson(
+            new RoutingRule
+            {
+                Id = "block-" + language,
+                When = new RuleCondition { Language = [language] },
+                Then = new RuleAction { Action = RoutingActionKind.Block },
+            },
+            DefaultWeb());
+
     /// <summary>The default rule every stored set has to end with.</summary>
     /// <param name="url">
     /// The web target. Left null the engine falls back to <c>LinkSnapshot.TargetUrl</c>, which is

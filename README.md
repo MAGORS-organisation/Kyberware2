@@ -9,7 +9,7 @@ It is meant for teams that want to own this infrastructure and their users' data
 that relied on Firebase Dynamic Links, which Google shut down in August 2025, or that do not want a
 commercial attribution vendor in the path of every click.
 
-> **Status: release candidate (`1.0.0-rc.1`).** The service builds, passes its test suites and runs
+> **Status: release candidate (`1.0.0-rc.2`).** The service builds, passes its test suites and runs
 > end to end, but the API and configuration may still change before 1.0.0. Read
 > [Known limitations](#known-limitations) before relying on it in production.
 
@@ -157,7 +157,7 @@ networkPolicy:
 
 ```sh
 owner_key="kyberware_$(LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 8)_$(LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 43)"
-helm install kyberware oci://ghcr.io/magors-organisation/charts/kyberware --version 1.0.0-rc.1 \
+helm install kyberware oci://ghcr.io/magors-organisation/charts/kyberware --version 1.0.0-rc.2 \
   -f my-values.yaml \
   --set secrets.masterSecret="$(openssl rand -base64 48)" \
   --set secrets.edgeSecret="$(openssl rand -base64 48)" \
@@ -193,8 +193,12 @@ The management API is described by the OpenAPI document
 [`src/Kyberware.Control/openapi/kyberware-control.json`](src/Kyberware.Control/openapi/kyberware-control.json).
 The control service also serves it at `/openapi/v1.json`, with a reference UI at `/scalar/v1`:
 - **When:** in Development, or in production when `Kyberware:Control:ExposeApiDocs` is `true`.
-- **Where:** the shipped Caddyfile and Ingress do not route these paths, so reach the control service
-  directly (port 8081) or add them to the proxy.
+- **Where:** the link host does not route these paths: the shipped Caddyfile's `@control` matcher and
+  the chart's default `ingress.controlPaths` leave them out on purpose. A separate control host sends
+  every path to the control service, so they are reachable there: `ingress.controlHost` (set in
+  `values-production.yaml`) or the commented `admin.example.com` block in the Caddyfile. Otherwise
+  reach the control service directly (port 8081), or add both `/scalar` and `/openapi` to the link
+  host's control routes.
 
 - **Authentication:** `Authorization: Bearer kyberware_…` with an API key.
 - **Errors:** RFC 9457 problem documents whose `type` is a stable identifier under
@@ -234,13 +238,20 @@ The operator is the data controller; check these settings against your own legal
 
 ## Known limitations
 
-- **Release candidate:** a pre-release. It builds on .NET 11 and on release candidates of Entity
-  Framework Core 11 and its PostgreSQL provider, and moves to their final versions when they ship.
+- **Release candidate:** a pre-release, so the API and the configuration may still change before
+  1.0.0. It builds on the final releases of .NET 11, Entity Framework Core 11 and Npgsql 11, the
+  PostgreSQL driver and its Entity Framework Core provider.
 - **SDK distribution:** the SDKs are not yet on npm, Maven Central or CocoaPods. Build them from
   this repository as each guide describes; the iOS package resolves directly from it.
 - **GeoIP:** country-based rules and breakdowns need a MaxMind GeoLite2 or GeoIP2 database that you
   provide (`KYBERWARE_GEOIP_PATH`). Without one, countries are unknown and geographic rules fall
   through to the default rule.
+- **App version rules:** a routing rule's `app_version` condition matches only a request the app
+  itself made: a direct open that the Android or iOS SDK resolves (`POST /v1/resolve-link`), or a
+  request to the link whose `User-Agent` carries `KyberwareSdk/<app version>`, for example from a
+  webview the app controls. A click in a browser or an in-app browser carries no app version, so such
+  a rule never matches it and the click falls through to the next rule. The `min_app_version` of a
+  registered app is stored and exported, but nothing acts on it.
 - **Topology:** one region and one PostgreSQL primary. Both services scale horizontally. Replicas
   share their rate limits through Valkey; without it each replica counts on its own. Background jobs
   elect one leader through PostgreSQL.

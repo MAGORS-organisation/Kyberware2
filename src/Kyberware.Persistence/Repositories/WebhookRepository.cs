@@ -124,23 +124,69 @@ public sealed class WebhookRepository : IWebhookOutbox, IWebhookReplayStore
         using CrossTenantScope scope = _db.BeginCrossTenantScope(
             "the outbox is written for the tenant named by the event, not by the ambient scope");
 
-        List<Guid> subscriptionIds = await _db.WebhookSubscriptions
-            .AsNoTracking()
-            .AcrossTenants()
-            .Where(s => s.TenantId == tenantId && s.IsActive && s.EventTypes.Contains(eventType))
-            .Select(s => s.Id)
-            .ToListAsync(ct);
+        List<WebhookDelivery> deliveries = await PrepareDeliveriesAsync(
+            _db,
+            tenantId,
+            eventType,
+            payloadJson,
+            _timeProvider.GetUtcNow(),
+            ct);
 
-        if (subscriptionIds.Count == 0)
+        if (deliveries.Count == 0)
         {
             return;
         }
 
-        DateTimeOffset now = _timeProvider.GetUtcNow();
+        _db.WebhookDeliveries.AddRange(deliveries);
+
+        await _db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Builds one pending delivery per active subscription of the tenant that asked for the event
+    /// type, without adding them to the context or saving them.
+    /// </summary>
+    /// <param name="db">The control-plane context.</param>
+    /// <param name="tenantId">Tenant the event belongs to.</param>
+    /// <param name="eventType">Event type.</param>
+    /// <param name="payloadJson">Serialized payload, stored as given.</param>
+    /// <param name="now">The instant the deliveries are created and first due.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The delivery rows, possibly none.</returns>
+    /// <remarks>
+    /// Separate from <see cref="EnqueueAsync"/> so that a repository can write the rows in the
+    /// transaction of the change that caused the event, which is what makes the outbox an outbox: a
+    /// postback is never promised for a change that rolled back.
+    /// </remarks>
+    internal static async Task<List<WebhookDelivery>> PrepareDeliveriesAsync(
+        KyberwareDbContext db,
+        Guid tenantId,
+        string eventType,
+        string payloadJson,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentException.ThrowIfNullOrWhiteSpace(eventType);
+        ArgumentException.ThrowIfNullOrWhiteSpace(payloadJson);
+
+        List<Guid> subscriptionIds;
+
+        using (db.BeginCrossTenantScope("the subscriptions are those of the tenant named by the event"))
+        {
+            subscriptionIds = await db.WebhookSubscriptions
+                .AsNoTracking()
+                .AcrossTenants()
+                .Where(s => s.TenantId == tenantId && s.IsActive && s.EventTypes.Contains(eventType))
+                .Select(s => s.Id)
+                .ToListAsync(ct);
+        }
+
+        List<WebhookDelivery> deliveries = new(subscriptionIds.Count);
 
         foreach (Guid subscriptionId in subscriptionIds)
         {
-            _db.WebhookDeliveries.Add(new WebhookDelivery
+            deliveries.Add(new WebhookDelivery
             {
                 TenantId = tenantId,
                 SubscriptionId = subscriptionId,
@@ -153,7 +199,7 @@ public sealed class WebhookRepository : IWebhookOutbox, IWebhookReplayStore
             });
         }
 
-        await _db.SaveChangesAsync(ct);
+        return deliveries;
     }
 
     /// <summary>

@@ -16,11 +16,40 @@ namespace Kyberware.Edge.Clients;
 /// <c>FB…</c> tokens, so Instagram is checked first: its webview sends both <c>Instagram</c> and
 /// <c>FBAV</c>.
 /// </para>
+/// <para>
+/// A request from an application rather than from a browser is recognised by one of three tokens. The
+/// HTTP clients of the shipped mobile SDKs send <see cref="IosSdkToken"/> and
+/// <see cref="AndroidSdkToken"/>, each followed by the version of the SDK itself; those clients only
+/// talk to the control plane's <c>/v1/*</c> routes, so the tokens reach the edge only when a proxy
+/// sends such a request here. <see cref="SdkToken"/> is the token an application appends to a request
+/// it makes to a link itself, through its own HTTP client or a webview it controls, followed by the
+/// version of the application. It is the only source of an application version at the edge: an
+/// ordinary browser click never carries one.
+/// </para>
 /// </remarks>
 public static class WebViewCatalog
 {
-    /// <summary>User agent token an official Kyberware mobile SDK appends to identify itself.</summary>
+    /// <summary>
+    /// User agent token through which an application reports its own version on a request it makes
+    /// to a link, as <c>KyberwareSdk/3.2.0</c>. It is what an <c>app_version</c> routing condition
+    /// matches at the edge.
+    /// </summary>
     public const string SdkToken = "KyberwareSdk/";
+
+    /// <summary>
+    /// Product token of the iOS SDK's HTTP client, as <c>KyberwareSDK-iOS/1.0.0 (ios)</c>. The
+    /// version after it is the SDK's, not the application's.
+    /// </summary>
+    public const string IosSdkToken = "KyberwareSDK-iOS/";
+
+    /// <summary>
+    /// Product token of the Android SDK's HTTP client, as <c>kyberware-android/1.0.0</c>. The version
+    /// after it is the SDK's, not the application's.
+    /// </summary>
+    public const string AndroidSdkToken = "kyberware-android/";
+
+    /// <summary>Every token that marks a request as coming from an application.</summary>
+    private static readonly string[] AppTokens = [SdkToken, IosSdkToken, AndroidSdkToken];
 
     // Order matters: Instagram's webview also carries the Facebook application tokens.
     private static readonly (string Token, ClientChannel Channel)[] Tokens =
@@ -53,8 +82,8 @@ public static class WebViewCatalog
     /// </summary>
     /// <param name="userAgent">Raw user agent header value.</param>
     /// <returns>
-    /// The matching in-app channel, <see cref="ClientChannel.NativeApp"/> for a Kyberware SDK,
-    /// <see cref="ClientChannel.Browser"/> for an ordinary browser, or
+    /// The matching in-app channel, <see cref="ClientChannel.NativeApp"/> for a request that carries
+    /// one of the application tokens, <see cref="ClientChannel.Browser"/> for an ordinary browser, or
     /// <see cref="ClientChannel.Unknown"/> when there is no user agent at all.
     /// </returns>
     public static ClientChannel Classify(string? userAgent)
@@ -64,9 +93,12 @@ public static class WebViewCatalog
             return ClientChannel.Unknown;
         }
 
-        if (userAgent.Contains(SdkToken, StringComparison.OrdinalIgnoreCase))
+        foreach (string token in AppTokens)
         {
-            return ClientChannel.NativeApp;
+            if (userAgent.Contains(token, StringComparison.OrdinalIgnoreCase))
+            {
+                return ClientChannel.NativeApp;
+            }
         }
 
         foreach ((string token, ClientChannel channel) in Tokens)
@@ -81,11 +113,17 @@ public static class WebViewCatalog
     }
 
     /// <summary>
-    /// Extracts the application version an SDK appended as <c>KyberwareSdk/1.2.3</c>.
+    /// Extracts the application version an application appended as <c>KyberwareSdk/1.2.3</c>.
     /// </summary>
+    /// <remarks>
+    /// Only <see cref="SdkToken"/> carries an application version. The version after
+    /// <see cref="IosSdkToken"/> or <see cref="AndroidSdkToken"/> is the SDK's own, and reading it
+    /// here would make an <c>app_version</c> rule compare the SDK release instead of the application
+    /// release, so those tokens yield no version.
+    /// </remarks>
     /// <param name="userAgent">Raw user agent header value.</param>
     /// <returns>The version, or <see langword="null"/> when the token is absent or malformed.</returns>
-    public static string? ReadSdkVersion(string? userAgent)
+    public static string? ReadAppVersion(string? userAgent)
     {
         if (string.IsNullOrEmpty(userAgent))
         {

@@ -152,6 +152,15 @@ public sealed class RoutingEngineConditionTests
         AssertMatch(when, TestClients.Client(appVersion: "3.0", osVersion: "1"), expectMatch: false);
     }
 
+    [Fact]
+    public void Evaluate_AppVersionCondition_ClientWithoutAnAppVersion_DoesNotMatch()
+    {
+        // A browser click carries no application version: whichever bound the rule sets, it must fall
+        // through to the default rather than match on a null version.
+        AssertMatch(new RuleCondition { AppVersion = new VersionPredicate { Lt = "3.0" } }, TestClients.Client(appVersion: null), expectMatch: false);
+        AssertMatch(new RuleCondition { AppVersion = new VersionPredicate { Gte = "0" } }, TestClients.Client(appVersion: null), expectMatch: false);
+    }
+
     // ---------------------------------------------------------------- absent field means do not care
 
     [Fact]

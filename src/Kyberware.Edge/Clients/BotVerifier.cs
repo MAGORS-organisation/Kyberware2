@@ -42,7 +42,9 @@ namespace Kyberware.Edge.Clients;
 /// <see cref="CrawlerCatalog"/> documents: confirming them would need their published address ranges,
 /// downloading those would be an outbound third-party call the resolve path never makes, and the worst a forged
 /// <c>facebookexternalhit</c> obtains is the Open Graph document the link already publishes to anyone
-/// it is shared with. Marking them unverified instead would withhold exactly that
+/// it is shared with. It obtains even that only where the link's rules would send a visitor somewhere:
+/// the resolver evaluates the rules first, and a blocking rule answers a crawler with the same page as
+/// anybody else. Marking them unverified instead would withhold exactly that
 /// document from link previews.
 /// </para>
 /// </remarks>

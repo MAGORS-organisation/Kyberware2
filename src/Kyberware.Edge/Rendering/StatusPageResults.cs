@@ -1,8 +1,8 @@
 namespace Kyberware.Edge.Rendering;
 
 /// <summary>
-/// Shared rendering for the three pages that answer a request the edge will not resolve: 404, 410 and
-/// 429.
+/// Shared rendering for the pages that answer a request the edge will not resolve: 404, the two 410s
+/// (a quarantined link and a blocking rule) and 429.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -206,6 +206,56 @@ internal sealed class GonePageResult : StatusPageResult
             .Raw(">")
             .Text(label)
             .Raw("</a></p>\n");
+}
+
+/// <summary>
+/// The 410 page served when one of the link's own routing rules refuses the request.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A rule with the <c>block</c> action is how an owner geo-blocks a link, limits it to a time window or
+/// switches it off. None of that is an abuse finding, so this page says nothing about reports, retention
+/// or appeals: the quarantine page's copy would tell a visitor in a blocked region that the link was
+/// taken down for abuse, which is untrue and damages the owner. It names neither the rule nor the
+/// condition that matched, and like every status page it is built from the client's language and the
+/// link domain alone, so it cannot hand out the destination the rule withholds.
+/// </para>
+/// <para>
+/// The status stays 410, the code the resolve endpoint has always answered a block with and the only
+/// one it documents for a link that exists and is not served. The click stream and the metrics tell a
+/// block from a quarantine by the decision, <c>blocked</c> against <c>gone</c>, not by the status.
+/// </para>
+/// </remarks>
+internal sealed class BlockedPageResult : StatusPageResult
+{
+    /// <summary>Creates the result.</summary>
+    /// <param name="language">Primary language subtag from the request, or <see langword="null"/>.</param>
+    /// <param name="domain">The link domain's runtime configuration, when the host is known.</param>
+    internal BlockedPageResult(string? language, DomainRuntimeConfig? domain)
+        : base(language, domain)
+    {
+    }
+
+    /// <inheritdoc />
+    protected override int StatusCode => StatusCodes.Status410Gone;
+
+    /// <inheritdoc />
+    protected override string BodyClass => "kyberware-page-blocked";
+
+    /// <inheritdoc />
+    protected override string DocumentTitle(PageStrings strings) => strings.BlockedDocumentTitle;
+
+    /// <inheritdoc />
+    protected override string Heading(PageStrings strings) => strings.BlockedHeading;
+
+    /// <inheritdoc />
+    protected override void WriteBody(HtmlBuilder html, PageStrings strings, InterstitialOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(strings);
+
+        Paragraph(html, strings.BlockedBody);
+        Paragraph(html, strings.BlockedHint);
+    }
 }
 
 /// <summary>

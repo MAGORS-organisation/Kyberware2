@@ -5,6 +5,7 @@ using Kyberware.Domain.Clients;
 using Kyberware.Domain.Routing;
 using Kyberware.Edge.Clients;
 using Kyberware.Edge.Configuration;
+using Kyberware.UnitTests.Routing;
 
 using Microsoft.Extensions.Options;
 
@@ -294,6 +295,50 @@ public sealed class ClientClassifierTests
         Assert.Equal(ClientChannel.NativeApp, context.Channel);
         Assert.Equal(ChannelNames.NativeApp, ChannelNames.From(context.Channel));
         Assert.Equal("1.4.2", context.AppVersion);
+    }
+
+    [Theory]
+    [InlineData("KyberwareSDK-iOS/1.0.0-rc.1 (ios)")]
+    [InlineData("kyberware-android/1.0.0-rc.1")]
+    public void Classify_ShippedSdkClient_IsANativeAppWithoutAnAppVersion(string userAgent)
+    {
+        ClientContext context = Classifier().Classify(Request(userAgent));
+
+        // The version in these tokens is the SDK release; an app_version rule must not compare it.
+        Assert.Equal(ClientChannel.NativeApp, context.Channel);
+        Assert.Null(context.AppVersion);
+        Assert.False(context.IsCrawler);
+    }
+
+    [Fact]
+    public void Classify_AppVersionRule_MatchesOnlyARequestThatReportsTheAppVersion()
+    {
+        RoutingEngine engine = new(new FrozenClock(Now));
+        List<RoutingRule> rules =
+        [
+            TestClients.Rule(
+                "old_app",
+                new RuleCondition { AppVersion = new VersionPredicate { Lt = "3.0" } },
+                TestClients.Web("https://old.example.com/")),
+            TestClients.DefaultRule(),
+        ];
+
+        string Decide(string userAgent) => engine
+            .Evaluate(rules, Classifier().Classify(Request(userAgent)), TestClients.FullConsent, "clk_app_version")
+            .MatchedRuleId;
+
+        Assert.Equal("old_app", Decide("KyberwareSdk/2.9.1 (Android 14; Pixel 8)"));
+        Assert.Equal("old_app", Decide(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) " +
+            "Mobile/21E219 KyberwareSdk/2.9.1"));
+        Assert.Equal("default", Decide("KyberwareSdk/3.0.0 (Android 14; Pixel 8)"));
+
+        // A browser click carries no application version, and neither do the shipped SDK clients.
+        Assert.Equal("default", Decide(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) " +
+            "Version/17.5 Mobile/15E148 Safari/604.1"));
+        Assert.Equal("default", Decide("KyberwareSDK-iOS/1.0.0-rc.1 (ios)"));
+        Assert.Equal("default", Decide("kyberware-android/1.0.0-rc.1"));
     }
 
     [Fact]

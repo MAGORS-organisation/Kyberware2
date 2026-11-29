@@ -7,7 +7,7 @@ It does three things:
 - reports App Link opens;
 - batches events.
 
-MIT-licensed. Version `1.0.0-rc.1`, a release candidate. Requires Android 6.0 (API 23) or later.
+MIT-licensed. Version `1.0.0-rc.2`, a release candidate. Requires Android 6.0 (API 23) or later.
 
 ## Install
 
@@ -20,7 +20,7 @@ Maven repository. You need:
 
 ```sh
 cd sdk/android
-gradle :kyberware-sdk:publishToMavenLocal -Pkyberware.sdk.version=1.0.0-rc.1
+gradle :kyberware-sdk:publishToMavenLocal -Pkyberware.sdk.version=1.0.0-rc.2
 ```
 
 Then add it to your app:
@@ -30,7 +30,7 @@ Then add it to your app:
 dependencyResolutionManagement { repositories { mavenLocal(); google(); mavenCentral() } }
 
 // app/build.gradle.kts
-dependencies { implementation("net.kyberware:kyberware-sdk:1.0.0-rc.1") }
+dependencies { implementation("net.kyberware:kyberware-sdk:1.0.0-rc.2") }
 ```
 
 ## Use

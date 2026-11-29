@@ -43,7 +43,9 @@ env:
   DOTNET_GENERATE_ASPNET_CERTIFICATE: "false"
   NUGET_XMLDOC_MODE: skip
   # Directory.Build.props: CI=true (or GITHUB_ACTIONS) turns on ContinuousIntegrationBuild and
-  # RestoreLockedMode for every project that has packages.lock.json — all of them.
+  # RestoreLockedMode for every project that has packages.lock.json — all of them. The one exception
+  # is the Dependabot updater (DEPENDABOT=true), which has to rewrite lock files; workflow runs never
+  # set DEPENDABOT, and the restore step below passes --locked-mode explicitly in any case.
   CI: "true"
 
 jobs:

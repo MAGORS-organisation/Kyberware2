@@ -1,37 +1,28 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    .NET Aspire app host for local development: brings up PostgreSQL, Valkey,
+    Aspire app host for local development: brings up PostgreSQL, Valkey,
     the Aspire dashboard, Kyberware.Edge and Kyberware.Control with one command.
 
-    The Aspire.AppHost.Sdk version is pinned in global.json under msbuild-sdks,
-    so no Version attribute belongs here either.
+    A plain Microsoft.NET.Sdk project, as Aspire 17 recommends: the Aspire.AppHost.Sdk MSBuild SDK
+    is obsolete (ASPIRE012). The two services are registered by project path in AppHost.cs
+    (Aspire.Hosting.Dotnet), so no ProjectReference and no generated Projects.* class is needed.
+    Package versions live in Directory.Packages.props.
   -->
-  <Sdk Name="Aspire.AppHost.Sdk" />
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <IsAspireHost>true</IsAspireHost>
-    <!-- The CLI bundle only adds `aspire run` conveniences; CI and docker compose do not use it. -->
+    <!-- Required for a C# app host on Aspire 17 (ASPIRE013): `aspire run` uses the CLI bundle's
+         dashboard and orchestrator. CI and docker compose do not use the app host at all. -->
     <AspireUseCliBundle>true</AspireUseCliBundle>
     <IsPackable>false</IsPackable>
     <UserSecretsId>kyberware-apphost-7c4e2a89-1d63-4b57-90fe-8a5c3b0d6e42</UserSecretsId>
-
-    <!--
-      Aspire.AppHost.Sdk emits a public Projects.* class for every referenced
-      project. That generated code carries no XML documentation, so CS1591 is
-      suppressed for this project only. It stays an error everywhere else.
-    -->
-    <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
-
-  <ItemGroup Label="Orchestrated services">
-    <ProjectReference Include="..\..\..\src\Kyberware.Edge\Kyberware.Edge.csproj" />
-    <ProjectReference Include="..\..\..\src\Kyberware.Control\Kyberware.Control.csproj" />
-  </ItemGroup>
 
   <ItemGroup Label="Aspire hosting">
     <PackageReference Include="Aspire.Hosting.AppHost" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" />
     <PackageReference Include="Aspire.Hosting.PostgreSQL" />
     <PackageReference Include="Aspire.Hosting.Redis" />
   </ItemGroup>

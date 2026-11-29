@@ -87,6 +87,49 @@ public sealed class BotDetectionOptions
 }
 
 /// <summary>
+/// The claim codes the iOS interstitial issues, bound from <c>Kyberware:Edge:ClaimCode</c>.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The control plane's <c>Kyberware:Attribution:ClaimCode</c> governs redemption and the codes an SDK
+/// asks for through <c>POST /v1/claim-codes</c>; this section governs the codes the edge prints on the
+/// page. The two processes do not share configuration, so the edge has its own pair of keys. When the
+/// control plane has claim codes switched off, every code is unredeemable and <see cref="Enabled"/>
+/// belongs off too.
+/// </para>
+/// <para>
+/// <c>Kyberware:Edge:Interstitial:ShowClaimCode</c> and <c>Kyberware:Edge:Interstitial:Enabled</c> are
+/// honoured as well: a code that will not be shown is never stored, because a stored code that nobody
+/// holds is only something to guess.
+/// </para>
+/// </remarks>
+public sealed class EdgeClaimCodeOptions
+{
+    /// <summary>Configuration section this type binds to.</summary>
+    public const string SectionName = "Kyberware:Edge:ClaimCode";
+
+    /// <summary>Default of <see cref="TtlMinutes"/>: one hour.</summary>
+    public const int DefaultTtlMinutes = 60;
+
+    /// <summary>Whether the interstitial issues claim codes at all.</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>
+    /// How long an issued code stays redeemable, in minutes. The page states the figure to the user.
+    /// </summary>
+    /// <remarks>
+    /// A six character code carries about 28 bits, so the short life is part of what makes it safe to
+    /// use at all. The floor is five minutes because the code has to outlive an App Store download and a
+    /// first launch; the ceiling matches the control plane's.
+    /// </remarks>
+    [Range(5, 1_440)]
+    public int TtlMinutes { get; set; } = DefaultTtlMinutes;
+
+    /// <summary>Time to live as a <see cref="TimeSpan"/>.</summary>
+    public TimeSpan Ttl => TimeSpan.FromMinutes(TtlMinutes);
+}
+
+/// <summary>
 /// Geographic lookup behaviour, bound from <c>Kyberware:Edge:GeoIp</c>.
 /// </summary>
 /// <remarks>
