@@ -364,6 +364,8 @@
           "ZstdSharp.Port": "0.8.8"
         }
       }
-    }
+    },
+    "net11.0/linux-arm64": {},
+    "net11.0/linux-x64": {}
   }
 }

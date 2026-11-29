@@ -15,6 +15,18 @@
     <OutputType>Exe</OutputType>
     <UserSecretsId>kyberware-edge-9f2a6c31-4f0b-4a2e-9c47-2f6b8d1e7a53</UserSecretsId>
     <DockerDefaultTargetOS>Linux</DockerDefaultTargetOS>
+
+    <!--
+      The platforms of the container image (deploy/docker/Dockerfile.edge; keep them equal to the
+      platforms release.yml builds). The image restores this project in locked mode without a
+      runtime identifier. Listing both runtimes gives packages.lock.json and the restore's assets
+      file a linux-x64 and a linux-arm64 section, so the publish for either needs no second
+      restore. Only the application sets this: the referenced libraries stay RID-agnostic, so their
+      build output does not change. Every publish is framework-dependent, so the per-runtime
+      runtime packs are not downloaded; only the apphost packs are.
+    -->
+    <RuntimeIdentifiers>linux-x64;linux-arm64</RuntimeIdentifiers>
+    <EnableRuntimePackDownload>false</EnableRuntimePackDownload>
   </PropertyGroup>
 
   <ItemGroup>

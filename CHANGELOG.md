@@ -18,6 +18,16 @@ change the API and the configuration.
     `Write Coalescing Buffer Threshold Bytes`, even to `false`, is now rejected. Remove both keywords
     from `ConnectionStrings:Postgres` and `ConnectionStrings:PostgresRead` if you added them.
 
+### Security
+
+- **Container images restore NuGet packages from the reviewed lock files.** The NuGet restore in
+  `deploy/docker/Dockerfile.edge` and `deploy/docker/Dockerfile.control` now runs in locked mode,
+  like CI's, so an image build fails when a `packages.lock.json` no longer matches the projects.
+  Before, the image restore ignored the lock files.
+  - The lock files of `Kyberware.Edge` and `Kyberware.Control` now also cover `linux-x64` and
+    `linux-arm64`, the two platforms the release images are built for.
+  - Images for any other platform, such as `linux/arm/v7`, no longer build.
+
 ## [1.0.0-rc.1] - 2026-11-29
 
 The first public release candidate.
