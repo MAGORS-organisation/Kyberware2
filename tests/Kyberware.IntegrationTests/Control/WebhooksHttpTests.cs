@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Kyberware.Control.Configuration;
@@ -392,6 +393,71 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
 
         // "api" is a reserved slug: that row fails on its own and the batch goes on.
         Assert.Equal(["first", "second"], createdIds.Keys.Order(StringComparer.Ordinal));
+
+        IReadOnlyList<OutboxRow> rows = await OutboxAsync(fixture, client);
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, row => Assert.Equal(subscription, row.SubscriptionId));
+        Assert.All(rows, row => Assert.Equal("link.created", row.EventType));
+
+        List<string> announced = [];
+
+        foreach (OutboxRow row in rows)
+        {
+            using JsonDocument payload = JsonDocument.Parse(row.Payload);
+            announced.Add(payload.RootElement.GetProperty("data").GetProperty("link_id").GetString()!);
+        }
+
+        Assert.Equal(createdIds.Values.Order(StringComparer.Ordinal), announced.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// The middle row is refused by the database itself, not by validation: its incompressible Open
+    /// Graph description makes the resolve index entry exceed the btree limit (SQLSTATE 54000). No
+    /// delivery may exist for it, which only holds when the delivery is written in the same
+    /// transaction as the link, and the refused row must leave nothing tracked behind that would
+    /// fail the rows after it.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task ABulkRowTheDatabaseRefuses_IsNotAnnounced_AndTheRowsAfterItStillSucceed()
+    {
+        Fixture fixture = await SeedAsync("webhooks-link-db-refused");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid subscription = await CreateSubscriptionAsync(fixture, client, Destination, "link.created");
+        string incompressible = Convert.ToBase64String(RandomNumberGenerator.GetBytes(6000));
+        string batch = string.Join(
+            "\n",
+            BulkRow("before", fixture.DomainId, "db-refused-before"),
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $$$"""{"ref": "too-large", "link": {"domain_id": "{{{fixture.DomainId}}}", "slug": "db-refused-big", "target_url": "https://example.com/landing", "og": {"description": "{{{incompressible}}}"}}}"""),
+            BulkRow("after", fixture.DomainId, "db-refused-after"));
+
+        using HttpRequestMessage request = new(HttpMethod.Post, new Uri("/api/v1/links/bulk", UriKind.Relative));
+        request.Headers.Add(KyberwareKeyAuthenticationOptions.ApiKeyHeader, fixture.Key.Token);
+        request.Content = new StringContent(batch, Encoding.UTF8, "application/x-ndjson");
+        using HttpResponseMessage response = await client.SendAsync(request, Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        Dictionary<string, string> createdIds = new(StringComparer.Ordinal);
+        string? refusedError = null;
+
+        foreach (string line in (await response.Content.ReadAsStringAsync(Ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            using JsonDocument result = JsonDocument.Parse(line);
+            string reference = result.RootElement.GetProperty("ref").GetString()!;
+
+            if (result.RootElement.GetProperty("ok").GetBoolean())
+            {
+                createdIds[reference] = result.RootElement.GetProperty("id").GetString()!;
+            }
+            else if (reference == "too-large")
+            {
+                refusedError = result.RootElement.GetProperty("error").GetString();
+            }
+        }
+
+        Assert.Equal(ProblemCodes.LinkTooLarge, refusedError);
+        Assert.Equal(["after", "before"], createdIds.Keys.Order(StringComparer.Ordinal));
 
         IReadOnlyList<OutboxRow> rows = await OutboxAsync(fixture, client);
         Assert.Equal(2, rows.Count);

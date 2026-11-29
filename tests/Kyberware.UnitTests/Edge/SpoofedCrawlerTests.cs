@@ -171,11 +171,6 @@ public sealed class SpoofedCrawlerTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// A slug that never existed and a slug whose link lives on another tenant's
-    /// host must produce the same answer — the same status and the same bytes — because anything
-    /// else is an oracle that says which slugs exist.
-    /// </summary>
-    /// <summary>
     /// The social fetchers cannot be confirmed, so the verifier accepts the claim (exactly as
     /// <see cref="BotVerifier"/> does for every one of them) and anybody can send
     /// <c>facebookexternalhit</c>. A crawler user agent therefore must not get past a <c>block</c>
@@ -315,6 +310,11 @@ public sealed class SpoofedCrawlerTests : IAsyncLifetime
         Assert.DoesNotContain("shop.example", unmatched.Html, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// A slug that never existed and a slug whose link lives on another tenant's
+    /// host must produce the same answer — the same status and the same bytes — because anything
+    /// else is an oracle that says which slugs exist.
+    /// </summary>
     [Fact]
     public async Task Resolve_MissingSlugAndAnotherTenantsSlug_AreTheSameAnswer()
     {
