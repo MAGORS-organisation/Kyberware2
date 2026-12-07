@@ -2,7 +2,7 @@
 # AGP 9.3 is the newest line inside Kotlin 2.4's supported range (AGP <= 9.3.1, Gradle <= 9.7.0)
 # and compiles against API 37. AGP 9 has Kotlin built in, so there is no kotlin-android plugin.
 agp = "9.5.3"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 coroutines = "1.11.0"
 serialization = "1.13.0"
 okhttp = "4.12.1"
