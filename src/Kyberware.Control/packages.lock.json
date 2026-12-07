@@ -98,9 +98,9 @@
       },
       "Scalar.AspNetCore": {
         "type": "Direct",
-        "requested": "[3.3.0, )",
-        "resolved": "3.3.0",
-        "contentHash": "QlSfwIKJLpjIT8NO1gkKjlrqnt087UDIFZu267a9WEA/4nIH6fVYFn7Rr60mytmvce7pQpxAt0Tgp7t1MRaCHQ=="
+        "requested": "[3.4.3, )",
+        "resolved": "3.4.3",
+        "contentHash": "W5RMEh/lRMaxhR3TYccxcH0yLNnKwQGF9q8ijB2DDVH/iv5vfjPSo777RUyhnHgCks6SE/li/iXX5ubezlqJ9Q=="
       },
       "CommunityToolkit.HighPerformance": {
         "type": "Transitive",
@@ -251,15 +251,15 @@
         "type": "Project",
         "dependencies": {
           "ClickHouse.Client": "[7.14.0, )",
-          "Kyberware.Domain": "[1.0.0-rc.1, )"
+          "Kyberware.Domain": "[1.0.0-rc.2, )"
         }
       },
       "kyberware.analytics.postgres": {
         "type": "Project",
         "dependencies": {
           "Dapper": "[2.1.100, )",
-          "Kyberware.Analytics.ClickHouse": "[1.0.0-rc.1, )",
-          "Kyberware.Domain": "[1.0.0-rc.1, )",
+          "Kyberware.Analytics.ClickHouse": "[1.0.0-rc.2, )",
+          "Kyberware.Domain": "[1.0.0-rc.2, )",
           "Npgsql": "[11.0.0, )",
           "Parquet.Net": "[6.1.0, )"
         }
@@ -269,7 +269,7 @@
         "dependencies": {
           "BouncyCastle.Cryptography": "[2.7.0, )",
           "Konscious.Security.Cryptography.Argon2": "[1.3.1, )",
-          "Kyberware.Domain": "[1.0.0-rc.1, )"
+          "Kyberware.Domain": "[1.0.0-rc.2, )"
         }
       },
       "kyberware.domain": {
@@ -278,7 +278,7 @@
       "kyberware.persistence": {
         "type": "Project",
         "dependencies": {
-          "Kyberware.Domain": "[1.0.0-rc.1, )",
+          "Kyberware.Domain": "[1.0.0-rc.2, )",
           "Microsoft.EntityFrameworkCore": "[11.0.0, )",
           "Microsoft.EntityFrameworkCore.Relational": "[11.0.0, )",
           "Npgsql": "[11.0.0, )",
@@ -288,7 +288,7 @@
       "kyberware.persistence.fast": {
         "type": "Project",
         "dependencies": {
-          "Kyberware.Domain": "[1.0.0-rc.1, )",
+          "Kyberware.Domain": "[1.0.0-rc.2, )",
           "Microsoft.Extensions.Caching.Hybrid": "[11.0.1, )",
           "Microsoft.Extensions.Caching.StackExchangeRedis": "[11.0.0, )",
           "Npgsql": "[11.0.0, )"
